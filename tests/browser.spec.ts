@@ -38,6 +38,25 @@ function configureBrowserHost(page: Page, serverId: string, endpoint: string) {
   );
 }
 
+async function openPluginScreen(
+  page: Page,
+  url: string,
+  screenId: "multi-project-agent-defaults" | "multi-project-screen",
+) {
+  await page.goto(url);
+  const screen = page.getByTestId(screenId);
+  const allow = page.getByTestId("plugin-execution-approval-allow");
+  // Newer Paseo apps ask before loading the test plugin. Older apps render it directly.
+  await expect(allow.or(screen).filter({ visible: true }).first()).toBeVisible();
+  if (await allow.isVisible()) {
+    await expect(page.getByTestId("plugin-execution-approval-plugin")).toContainText(
+      "paseo-multi-project",
+    );
+    await allow.click();
+  }
+  await expect(screen).toBeVisible();
+}
+
 for (const compact of [false, true]) {
   test("stock browser provider defaults, compact=" + compact, async ({ page }) => {
     const f = await fixture(false, undefined, { additionalProviders: true });
@@ -117,7 +136,7 @@ for (const compact of [false, true]) {
         });
       });
       await configureBrowserHost(page, serverId, endpoint);
-      await page.goto(settingsUrl);
+      await openPluginScreen(page, settingsUrl, "multi-project-agent-defaults");
       const provider = page.getByRole("combobox", { name: "Provider", exact: true });
       const model = page.getByRole("combobox", { name: "Model", exact: true });
       const mode = page.getByRole("combobox", { name: "Mode", exact: true });
@@ -344,8 +363,10 @@ test("stock browser uses project context and chosen values for provider options"
     const commonOption = page.getByRole("switch", { name: "Test feature" });
 
     await configureBrowserHost(page, serverId, endpoint);
-    await page.goto(
+    await openPluginScreen(
+      page,
       `${origin}/settings/hosts/${serverId}/plugins/paseo-multi-project/agent-defaults`,
+      "multi-project-agent-defaults",
     );
     await provider.selectOption("codex");
     await expect(commonOption).toBeVisible();
@@ -514,8 +535,11 @@ for (const observationFails of [false, true]) {
         });
       });
       await configureBrowserHost(page, serverId, endpoint);
-      await page.goto(`http://${endpoint}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`);
-      await expect(page.getByTestId("multi-project-screen")).toBeVisible();
+      await openPluginScreen(
+        page,
+        `http://${endpoint}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`,
+        "multi-project-screen",
+      );
       await expect.poll(() => Boolean(releaseObservation)).toBe(true);
       expect(taskReads).toBe(0);
       const coordinator = await f.launch({ ...f.request, task: "Task created before observation" });
@@ -605,8 +629,7 @@ for (const compact of [false, true]) {
       });
       await configureBrowserHost(page, serverId, endpoint);
       const url = `http://${endpoint}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`;
-      await page.goto(url);
-      await expect(page.getByTestId("multi-project-screen")).toBeVisible();
+      await openPluginScreen(page, url, "multi-project-screen");
       const refreshed = deferred();
       refreshWaiter = { done: () => refreshed.resolve() };
       await page.getByTestId("multi-project-refresh").click();

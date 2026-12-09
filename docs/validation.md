@@ -1,5 +1,11 @@
 # Validation
 
+## Paseo 0.19.3 development baseline — 2026-12-09
+
+[PR #47](https://github.com/ChrisLauinger77/paseo-multi-project/pull/47) updates all four Paseo development pins to 0.19.3. Its browser checks initially timed out because the stock app [asks for client plugin approval](https://github.com/getpaseo/paseo/pull/11717) before rendering the plugin. The isolated browser fixture now verifies the prompt identifies Multi-project tasks and clicks Allow when present. It still waits for the requested screen to render. This changes neither plugin runtime code nor the manifest minimum (`>=0.15.0`).
+
+On macOS arm64 with CI-pinned Node 22.23.5, a clean `npm ci`, typecheck, lint and format check passed. All 28 unit, 23 daemon compatibility and seven Chromium tests passed against 0.19.3. A separate 0.18.1 installation also passed two focused Chromium tests covering first entry to Settings and Tasks without an approval prompt. No real-provider smoke or native-device tests ran.
+
 ## Release 0.1.8 preflight — 2026-11-26
 
 The release candidate uses stock Paseo 0.17.5, CI-pinned Node 22.23.5, and npm 10.9.9 on macOS arm64. A clean `npm ci` passed, followed by formatting, typecheck, lint, and the format check. All 28 unit, 23 compatibility, and seven Chromium browser tests passed. The compatibility suite loaded the packed source without development dependencies.
