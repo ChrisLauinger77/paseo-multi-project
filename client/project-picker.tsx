@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import type { TaskProject } from "../shared/contracts";
+import { projectName } from "../shared/projects";
 
 export function ProjectPicker({
   projects,
@@ -128,9 +129,13 @@ export function ProjectPicker({
                 gap: 2,
               }}
             >
-              <Text numberOfLines={1} style={{ color: colors.foreground }}>
+              <Text
+                numberOfLines={1}
+                testID="multi-project-target-name"
+                style={{ color: colors.foreground }}
+              >
                 {checked ? "✓ " : ""}
-                {project.projectCustomName || project.projectDisplayName}
+                {projectName(project)}
               </Text>
               <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
                 {project.projectRootPath}

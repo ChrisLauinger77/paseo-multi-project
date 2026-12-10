@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
 import { catalogProviders } from "../shared/catalog";
 import type { TaskAgentConfig } from "../shared/contracts";
+import { projectName, sortProjects } from "../shared/projects";
 import { catalogOptionError, initialAgentConfig, useAgentFeatures } from "./agent-config";
 import { AgentModelSelect, AgentOptions, AgentProviderSelect } from "./agent-options";
 import { CompactSelect } from "./compact-select";
@@ -37,7 +38,7 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
     provider?.status === "ready" ? initialAgentConfig(providerId, provider) : null;
   const projects = useQuery({
     queryKey: ["project-contexts"],
-    queryFn: async () => (await paseo.projects.list()).projects,
+    queryFn: async () => sortProjects((await paseo.projects.list()).projects),
     enabled: showProjects && Boolean(config),
     retry: false,
   });
@@ -159,7 +160,7 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
                     ...(projectMissing ? [{ value: projectId, label: "Unavailable project" }] : []),
                     ...(projects.data ?? []).map((item) => ({
                       value: item.projectId,
-                      label: item.projectCustomName || item.projectDisplayName,
+                      label: projectName(item),
                     })),
                   ]}
                   disabled={saving || projects.isPending}

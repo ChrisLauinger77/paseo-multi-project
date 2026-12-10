@@ -1,10 +1,11 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 type PaseoApi = PluginHandlerContext["paseo"];
 import { projectSchema, type TaskProject } from "../shared/contracts";
+import { sortProjects } from "../shared/projects";
 
 export async function listProjects(paseo: PaseoApi): Promise<TaskProject[]> {
   const result = await paseo.projects.list();
-  return result.projects.map((project) => projectSchema.parse(project));
+  return sortProjects(result.projects.map((project) => projectSchema.parse(project)));
 }
 export function validateTargets(
   selected: readonly TaskProject[],
