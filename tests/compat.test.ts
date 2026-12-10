@@ -20,6 +20,7 @@ import path from "node:path";
 import { archiveTask } from "../server/archive";
 import { launchTask } from "../server/tasks";
 import { createTaskForm } from "../client/form";
+import { sortProjects } from "../shared/projects";
 import { archiveEmptyWorkspaces } from "../server/workspace-cleanup";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 
@@ -211,7 +212,7 @@ test.each([false, true])(
       expect(tools.names()).not.toContain("list_projects");
       const discovery = await tools.invoke(DISCOVERY_TOOL, {});
       expect(discovery.structuredContent).toEqual({
-        projects: f.projects.map((p) => ({
+        projects: sortProjects(f.projects).map((p) => ({
           projectId: p.projectId,
           name: p.projectCustomName || p.projectDisplayName,
           path: p.projectRootPath,

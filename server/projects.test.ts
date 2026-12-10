@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { validateTargets } from "./projects";
 import { launchSchema, type TaskProject } from "../shared/contracts";
+import { sortProjects } from "../shared/projects";
 const git: TaskProject = {
   projectId: "git",
   projectDisplayName: "Repository",
@@ -41,4 +42,24 @@ it("preserves the task text verbatim while rejecting blank tasks", () => {
   };
   expect(launchSchema.parse(request).task).toBe(request.task);
   expect(launchSchema.safeParse({ ...request, task: " \n " }).success).toBe(false);
+});
+
+it("sorts projects by shown name, ignoring case and comparing numbers naturally", () => {
+  const project = (projectId: string, name: string, path = `/${projectId}`, custom?: string) => ({
+    ...git,
+    projectId,
+    projectDisplayName: name,
+    projectCustomName: custom ?? null,
+    projectRootPath: path,
+  });
+  const projects = [
+    project("a", "zeta"),
+    project("b", "app10"),
+    project("c", "App2"),
+    project("d", "zzz", "/d", "Beta"),
+    project("e", "app2", "/aaa"),
+    project("f", "alpha"),
+  ];
+  expect(sortProjects(projects).map((p) => p.projectId)).toEqual(["f", "e", "c", "b", "d", "a"]);
+  expect(projects[0]!.projectId).toBe("a");
 });

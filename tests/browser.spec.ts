@@ -9,6 +9,7 @@ import {
   type TaskLaunch,
 } from "../shared/contracts";
 import { agentDefaults, type ProviderDefaults } from "../shared/agent-defaults";
+import { projectName, sortProjects } from "../shared/projects";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -706,6 +707,10 @@ for (const compact of [false, true]) {
       await expect(
         page.getByRole("button", { name: "Remove attachment shared-context.txt", exact: true }),
       ).toBeVisible();
+      const projectNames = page.getByTestId("multi-project-target-name");
+      const registered = sortProjects((await f.paseo.projects.list()).projects);
+      await expect(projectNames).toHaveCount(19);
+      expect(await projectNames.allInnerTexts()).toEqual(registered.map(projectName));
       const search = page.getByTestId("multi-project-project-search");
       await search.fill("does-not-match");
       await expect(page.getByText("No matching projects.")).toBeVisible();

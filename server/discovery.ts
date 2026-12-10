@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { DISCOVERY_TOOL } from "../shared/contracts";
+import { projectName } from "../shared/projects";
 import { listProjects } from "./projects";
 
 export const discoveryTool = defineAgentTool({
@@ -11,7 +12,7 @@ export const discoveryTool = defineAgentTool({
   async execute(_input, { paseo }) {
     const projects = (await listProjects(paseo)).map((p) => ({
       projectId: p.projectId,
-      name: p.projectCustomName || p.projectDisplayName,
+      name: projectName(p),
       path: p.projectRootPath,
       kind: p.projectKind,
     }));
