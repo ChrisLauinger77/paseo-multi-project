@@ -1,4 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>ChrisLauinger77/ChrisLauinger77//renovate-config/paseo-plugin"]
+  "extends": ["github>ChrisLauinger77/ChrisLauinger77//renovate-config/paseo-plugin"],
+  "packageRules": [
+    {
+      "matchDatasources": ["npm"],
+      "matchPackageNames": ["@getpaseo/*"],
+      "minimumReleaseAge": null
+    }
+  ]
 }
