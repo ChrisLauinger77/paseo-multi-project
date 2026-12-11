@@ -12,21 +12,23 @@ const file = {
 };
 const labels = { [PLUGIN_LABEL]: "true", [INPUT_LABEL]: JSON.stringify({ attachments: [file] }) };
 function request(labels: Record<string, string>): PluginSessionOpenRequest {
-  return {
+  const payload = {
     agentId: "agent-id",
     workspaceId: null,
     provider: "codex",
     cwd: "/tmp",
-    reason: "resume",
-    purpose: "interactive",
+    reason: "resume" as const,
+    purpose: "interactive" as const,
     title: null,
     background: false,
     metadata: {},
+    capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true },
     labels,
     tools: [],
     env: {},
     mcpServers: {},
   };
+  return payload;
 }
 const hook = sessionOpenHook(new AttachmentStore("/tmp/paseo-session-hook-unused"));
 const refresh = vi.fn(async (): Promise<{ agent: { labels: Record<string, string> } }> => ({
