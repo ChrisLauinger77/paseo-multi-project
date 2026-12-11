@@ -1,5 +1,13 @@
 # Validation
 
+## Release 0.1.9 preflight — 2026-12-11
+
+On macOS arm64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint, and the format check passed. Against stock Paseo 0.21.0, all 29 unit and 23 daemon compatibility tests passed (55.81 seconds), and all seven Chromium browser tests passed (44.5 seconds) using Chrome Headless Shell 159.0.8154.6. The suites ran sequentially against isolated daemons with temporary data and deterministic test providers.
+
+The package dry run listed 37 files, including the manifest, both runtime entries, all 27 local runtime modules, the overview, and both declared assets. The compatibility suite loaded the packed source without development dependencies. The declared screenshot was refreshed from the desktop browser run and inspected for the current interface, alphabetical project order, and sample data.
+
+The release keeps the minimum at `>=0.15.0` and does not change setup, provider data flow, or attachment retention. Older compatibility evidence below comes from earlier runs. No real-provider smoke or native-device tests ran.
+
 ## Paseo 0.21.0 development baseline — 2026-12-11
 
 [PR #53](https://github.com/ChrisLauinger77/paseo-multi-project/pull/53) updates all four Paseo development pins to 0.21.0. CI typechecking failed because the synthetic session-open request was missing the newly required `capabilities` field. Once that fixture was fixed, the daemon tests exposed a second issue. The MCP test client now uses the agent-specific URL and headers provided by the stock daemon to the test provider instead of constructing a URL from the agent ID. Plugin runtime code and the manifest minimum (`>=0.15.0`) are unchanged.
