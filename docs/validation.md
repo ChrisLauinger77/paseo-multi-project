@@ -1,5 +1,11 @@
 # Validation
 
+## Paseo 0.21.0 development baseline — 2026-12-11
+
+[PR #53](https://github.com/ChrisLauinger77/paseo-multi-project/pull/53) updates all four Paseo development pins to 0.21.0. CI typechecking failed because the synthetic session-open request was missing the newly required `capabilities` field. Once that fixture was fixed, the daemon tests exposed a second issue. The MCP test client now uses the agent-specific URL and headers provided by the stock daemon to the test provider instead of constructing a URL from the agent ID. Plugin runtime code and the manifest minimum (`>=0.15.0`) are unchanged.
+
+A separate installation of the PR lockfile on macOS arm64 with CI-pinned Node 22.24.0 and npm 10.9.9 passed typecheck, lint, formatting, all 29 unit tests, all 23 daemon compatibility tests and all seven Chromium browser tests after the fixture fixes. A separate 0.20.3 installation also passed typecheck, lint, the unit suite and two focused daemon tests covering MCP discovery and orchestration. No real-provider smoke or native-device tests ran.
+
 ## Paseo 0.19.3 development baseline — 2026-12-09
 
 [PR #47](https://github.com/ChrisLauinger77/paseo-multi-project/pull/47) updates all four Paseo development pins to 0.19.3. Its browser checks initially timed out because the stock app [asks for client plugin approval](https://github.com/getpaseo/paseo/pull/11717) before rendering the plugin. The isolated browser fixture now verifies the prompt identifies Multi-project tasks and clicks Allow when present. It still waits for the requested screen to render. This changes neither plugin runtime code nor the manifest minimum (`>=0.15.0`).

@@ -232,20 +232,24 @@ export async function fixture(
       return result;
     }
     async function tools(agentId: string) {
+      const launch = launches.findLast((l) => l.context?.agentId === agentId);
       if (native) {
-        const catalog = launches.find((l) => l.context?.agentId === agentId)?.context?.paseoTools;
+        const catalog = launch?.context?.paseoTools;
         if (!catalog) throw Error("Missing native catalog");
         return {
           names: () => [...catalog.tools.keys()],
           invoke: (name: string, args: Record<string, unknown>) => catalog.executeTool(name, args),
         };
       }
+      // Use the stock daemon's agent-scoped connection, including any runtime auth headers.
+      const server = launch?.config.mcpServers?.paseo;
+      if (server?.type !== "http") throw new Error("Missing agent-scoped HTTP MCP configuration");
       const mcp = new Client({ name: "multi-project-test", version: "1" });
       mcps.push(mcp);
       await mcp.connect(
-        new StreamableHTTPClientTransport(
-          new URL(`http://127.0.0.1:${daemon!.port}/mcp/agents?callerAgentId=${agentId}`),
-        ),
+        new StreamableHTTPClientTransport(new URL(server.url), {
+          requestInit: { headers: server.headers },
+        }),
       );
       const names = (await mcp.listTools()).tools.map((t) => t.name);
       return {
