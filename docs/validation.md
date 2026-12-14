@@ -1,5 +1,13 @@
 # Validation
 
+## Release 0.2.0 preflight — 2026-12-14
+
+On macOS arm64 with Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. npm reported 12 vulnerabilities in the development dependency tree and none with `npm audit --omit=dev`.
+
+All 29 unit tests and 23 compatibility tests passed against stock Paseo 0.21.3. The orchestration tests used the worker configuration from the coordinator prompt and verified default completion delivery over both MCP and native tools. The first browser run lacked the required Chromium executable. With Chrome Headless Shell 160.0.8195.19 installed in a temporary directory, all seven browser tests passed (42.1 seconds). Tests used isolated daemons and deterministic providers. No paid provider smoke or native device tests ran.
+
+The package dry run included 37 files covering the manifest, both entry points, 27 runtime modules, the overview and both declared assets. The stock daemon loaded the packed source without development dependencies. The listing screenshot still matches the desktop form with sample data. The Paseo minimum remains `>=0.15.0`. Setup, provider data delivery and attachment retention are unchanged.
+
 ## Release 0.1.9 preflight — 2026-12-11
 
 On macOS arm64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint, and the format check passed. Against stock Paseo 0.21.0, all 29 unit and 23 daemon compatibility tests passed (55.81 seconds), and all seven Chromium browser tests passed (44.5 seconds) using Chrome Headless Shell 159.0.8154.6. The suites ran sequentially against isolated daemons with temporary data and deterministic test providers.
