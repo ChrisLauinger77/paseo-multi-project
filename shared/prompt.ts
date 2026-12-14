@@ -22,7 +22,6 @@ export function buildOrchestrationPrompt(input: {
       ...(input.agent.thinkingOptionId ? { thinkingOptionId: input.agent.thinkingOptionId } : {}),
       ...(input.agent.featureValues ? { features: input.agent.featureValues } : {}),
     },
-    notifyOnFinish: true,
   };
   return [
     "Coordinate this multi-project task using the Paseo tools on this host only.",
@@ -41,7 +40,7 @@ export function buildOrchestrationPrompt(input: {
         ]
       : []),
     "Agent-scoped create_agent is asynchronous and automatically makes the worker your child even in another workspace. Launch all children without serially waiting for any worker to finish, so their work runs in parallel. Keep their parent relationship; do not detach them or use a provider-native subagent tool.",
-    "4. Set notifyOnFinish: true for every child. After dispatching all targets, yield your turn and let Paseo's completion notifications wake you. Do not poll list_agents, wait_for_agent, shell loops, timers, or sleeps. Track results by project and child ID across notifications. A permission request is pending user action, not successful completion; surface it to the user without granting permission yourself.",
+    "4. Rely on Paseo's default completion notifications for attached children. After dispatching all targets, yield your turn and let those notifications wake you. Do not poll list_agents, wait_for_agent, shell loops, timers, or sleeps. Track results by project and child ID across notifications. A permission request is pending user action, not successful completion; surface it to the user without granting permission yourself.",
     "5. Continue when an individual project, workspace, or agent fails. Include each partial failure and its reason in the result. After all launched children have completed or failed, return one consolidated result covering every selected project: workspace/branch, child agent, changes, validation, failures, and pending user actions. Do not claim success for unfinished work.",
     "Use the coordinator workspace only as context. Delegate repository changes to the workers. Do not archive their workspaces or discard their work.",
     "Selected targets (JSON):",

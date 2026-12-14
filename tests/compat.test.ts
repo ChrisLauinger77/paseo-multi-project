@@ -222,6 +222,25 @@ test.each([false, true])(
       const ordinary = await f.plainAgent();
       const ordinaryTools = await f.tools(ordinary.id);
       expect(ordinaryTools.names()).not.toContain(DISCOVERY_TOOL);
+      const initialPrompt = await deadline(f.firstPrompt.promise, "coordinator prompt");
+      const promptText =
+        typeof initialPrompt === "string"
+          ? initialPrompt
+          : initialPrompt
+              .filter((block) => block.type === "text")
+              .map((block) => block.text)
+              .join("\n");
+      const workerConfig = JSON.parse(
+        promptText
+          .split("Worker create_agent configuration (JSON):\n\n")[1]!
+          .split("\n\nUser task (verbatim, from here to the end of this message):")[0]!,
+      );
+      expect(workerConfig).toEqual({
+        provider: "codex/gpt-5.4-mini",
+        settings: { modeId: "bypassPermissions" },
+      });
+      expect(promptText).toContain("default completion notifications for attached children");
+      expect(promptText).not.toMatch(/\b(?:notifyOnFinish|subscribe)\b/);
       const children = [];
       for (const [index, project] of f.request.projects.entries()) {
         const workspace = await tools.invoke("create_workspace", {
@@ -232,12 +251,10 @@ test.each([false, true])(
         expect(workspace.isError).not.toBe(true);
         const workspaceId = (workspace.structuredContent as { workspaceId: string }).workspaceId;
         const child = await tools.invoke("create_agent", {
+          ...workerConfig,
           workspaceId,
-          provider: "codex/gpt-5.4-mini",
-          settings: { modeId: "bypassPermissions" },
           title: `Worker ${index + 1}`,
           initialPrompt: `WORKER ${index + 1}`,
-          notifyOnFinish: true,
         });
         expect(child.isError).not.toBe(true);
         children.push((child.structuredContent as { agentId: string }).agentId);
