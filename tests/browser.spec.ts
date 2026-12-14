@@ -263,7 +263,6 @@ for (const compact of [false, true]) {
                 thinkingOptionId: "high",
                 features: { test_feature: false },
               },
-              notifyOnFinish: true,
             },
             null,
             2,
