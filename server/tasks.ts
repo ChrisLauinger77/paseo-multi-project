@@ -29,17 +29,14 @@ import { readFeatures } from "./catalog";
 type Paseo = PluginHandlerContext["paseo"];
 type Workspace = Awaited<ReturnType<Paseo["workspaces"]["list"]>>["entries"][number];
 const LEGACY_REGISTRATION = "multi-project.registration-started";
-const HOST_DIRECTORY = "multi-project.directory";
 const IN_TRANSIT = "multi-project.awaiting-hook";
-
-// The server SDK's workspace list omits managed directories. Capture the
-// daemon's descriptor while the directory is created, before any agent RPC.
-export async function recordLaunchDirectory(
-  { workspace }: PluginHookPayload<"workspace.create.after">,
-  { paseo }: PluginHookContext,
-) {
-  if (workspace.projectId !== null || !workspace.metadata[RUN_METADATA]) return;
-  await paseo.workspaces.ref(workspace.id).setMetadata({ [HOST_DIRECTORY]: workspace.cwd });
+// Covers delivery to the daemon only. Registration and provider startup
+// must be checked separately, regardless of how old the handoff is.
+const DELIVERY_WINDOW_MS = 30_000;
+const UNLOAD_WAIT_MS = 750;
+const handoff = z.object({ directory: z.string(), expiresAt: z.number() });
+function deliveryWindow(directory: string) {
+  return { directory, expiresAt: Date.now() + DELIVERY_WINDOW_MS };
 }
 
 const claim = z.object({ runId: z.uuid(), directory: z.string() });
@@ -49,6 +46,7 @@ const claim = z.object({ runId: z.uuid(), directory: z.string() });
 export async function verifyCoordinatorDirectory(
   { request }: PluginHookPayload<"agent.create.before">,
   { paseo }: PluginHookContext,
+  delivered?: (runId: string) => void,
 ) {
   const metadata = { ...request.metadata };
   if (!(LAUNCH_METADATA in metadata)) return;
@@ -67,6 +65,7 @@ export async function verifyCoordinatorDirectory(
   const current = workspace.current()?.metadata;
   if (current?.[RUN_METADATA] !== runId || current[CANCELLED_METADATA])
     throw new Error("This launch was cancelled or the workspace changed.");
+  delivered?.(runId);
   delete metadata[LAUNCH_METADATA];
   return { ...request, metadata };
 }
@@ -158,7 +157,11 @@ export async function createCoordinator(
       cancelled: true,
       error: "This launch was cancelled. Start the task again.",
     };
-  if (initial?.[HOST_DIRECTORY] !== snapshot.workspaceDirectory)
+  // No project can be hidden from refresh(). Paseo resolves the actual cwd
+  // from the workspace ID and supplies it to the synchronous agent hook.
+  // Never wait for a fire-and-forget workspace.create.after notification.
+  const previous = handoff.safeParse(initial?.[IN_TRANSIT]);
+  if (previous.success && previous.data.directory !== snapshot.workspaceDirectory)
     return {
       workspaceId: workspace.id,
       error: "Coordinator directory does not match the host workspace.",
@@ -183,27 +186,26 @@ export async function createCoordinator(
     ...input.config,
     provider: `${input.config.provider}/${input.config.model}`,
   };
-  // The host can close its hooks before plugin cleanup runs. Check placement
-  // and cancellation again at submission, and protect the directory until the
-  // daemon acknowledges delivery inside its per-agent lifecycle queue.
-  await workspace.setMetadata({ [IN_TRANSIT]: true });
+  const delivery = deliveryWindow(snapshot.workspaceDirectory);
+  await workspace.setMetadata({ [IN_TRANSIT]: delivery });
   const current = workspace.current()?.metadata;
-  if (
-    lifetime?.aborted ||
-    current?.[RUN_METADATA] !== task.id ||
-    current[CANCELLED_METADATA] ||
-    current[HOST_DIRECTORY] !== snapshot.workspaceDirectory
-  ) {
-    if (!initial[IN_TRANSIT]) await workspace.setMetadata({ [IN_TRANSIT]: null });
+  if (lifetime?.aborted || current?.[RUN_METADATA] !== task.id || current[CANCELLED_METADATA]) {
+    if (!initial?.[IN_TRANSIT]) await workspace.setMetadata({ [IN_TRANSIT]: null });
     lifetime?.throwIfAborted();
     return {
       workspaceId: workspace.id,
-      error:
-        current?.[HOST_DIRECTORY] !== snapshot.workspaceDirectory
-          ? "Coordinator directory does not match the host workspace."
-          : "This launch was cancelled or the workspace changed.",
+      error: "This launch was cancelled or the workspace changed.",
     };
   }
+  // A stalled metadata call must not send an already expired request.
+  const recorded = handoff.safeParse(current[IN_TRANSIT]);
+  if (
+    !recorded.success ||
+    recorded.data.directory !== delivery.directory ||
+    recorded.data.expiresAt !== delivery.expiresAt ||
+    Date.now() >= delivery.expiresAt
+  )
+    throw new Error("Could not confirm coordinator delivery protection. Retry this task.");
   let receivedFailure = false;
   let failedBeforeRegistration = false;
   try {
@@ -312,13 +314,22 @@ async function cancelCoordinator(
     if (!missing(error, "Agent", runId)) throw error;
     if (!workspace) return "gone";
     // A request could still be between the server and the hook, or the
-    // hook may have been closed by the host. Never archive in that case.
+    // hook may have been closed by the host. Protect the delivery window.
     if (workspace.current()?.metadata?.[IN_TRANSIT]) {
       // The hook can acknowledge (and reject) the request while the agent
       // check waits. Re-read before deciding to leave the workspace alone.
       await workspace.setMetadata({});
-      if (workspace.current()?.metadata?.[IN_TRANSIT]) {
-        await workspace.setMetadata({ [CANCELLED_METADATA]: null });
+      const marker = workspace.current()?.metadata?.[IN_TRANSIT];
+      // Older versions wrote true. Give that handoff one bounded window
+      // from its first observation rather than treating it as live forever.
+      const legacy =
+        marker === true && snapshot ? deliveryWindow(snapshot.workspaceDirectory) : undefined;
+      const delivery = legacy ?? handoff.safeParse(marker).data;
+      if (delivery && delivery.expiresAt > Date.now()) {
+        await workspace.setMetadata({
+          [CANCELLED_METADATA]: null,
+          ...(legacy ? { [IN_TRANSIT]: legacy } : {}),
+        });
         return "retained";
       }
     }
@@ -328,7 +339,11 @@ async function cancelCoordinator(
     const session = await paseo.agents.ref(runId).commands();
     if (!session.error || !missing(new Error(session.error), "Agent", runId)) {
       if (!(await paseo.agents.ref(runId).timeline.refetch({ limit: 1 })).agent) throw error;
-    } else return "cancelled";
+    } else {
+      if (workspace.current()?.metadata?.[IN_TRANSIT])
+        await workspace.setMetadata({ [IN_TRANSIT]: null });
+      return "cancelled";
+    }
   }
   if (workspace) {
     try {
@@ -343,15 +358,20 @@ async function cancelCoordinator(
 
 // One operation owns the SDK promise. A timed-out caller leaves the set
 // without keeping a Promise.race reaction attached to a hung provider.
-function sharedOperation<T>(work: Promise<T>, pending: T, waitMs: number, done: () => void) {
+function sharedOperation<T>(
+  work: Promise<T>,
+  pending: T,
+  waitMs: number,
+  done: (delivered: boolean, rejected: boolean) => void,
+) {
   const callers = new Set<(result: Promise<T> | T) => void>();
-  function finish(result: Promise<T> | T) {
-    done();
+  function finish(result: Promise<T> | T, rejected = false) {
+    done(callers.size > 0, rejected);
     for (const resolve of callers) resolve(result);
   }
   work.then(
     () => finish(work),
-    () => finish(work),
+    () => finish(work, true),
   );
   return {
     wait() {
@@ -385,16 +405,25 @@ type Operation =
 export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
   const active = new Map<string, Operation>();
   const lifetime = new AbortController();
-  const submitted = new Set<Promise<unknown>>();
+  const submitting = new Set<string>();
+  let drained: (() => void) | undefined;
+  function delivered(id: string) {
+    submitting.delete(id);
+    if (!submitting.size) drained?.();
+  }
+
   const finished = new Map<
     string,
-    { task: string; result: CoordinatorResult; expiry: ReturnType<typeof setTimeout> }
+    {
+      task: string;
+      work: Promise<CoordinatorResult>;
+      rejected: boolean;
+      expiry: ReturnType<typeof setTimeout>;
+    }
   >();
-
-  function track(creation: Promise<unknown>) {
-    submitted.add(creation);
-    const settled = () => submitted.delete(creation);
-    creation.then(settled, settled);
+  function forget(id: string) {
+    clearTimeout(finished.get(id)?.expiry);
+    finished.delete(id);
   }
 
   function wait(task: TaskLaunch) {
@@ -404,7 +433,9 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
       if (!completed) return null;
       if (completed.task !== JSON.stringify(task))
         throw new Error("This launch identity is already in use.");
-      return completed.result;
+      // A transport failure has no cancellation step. Deliver it once.
+      if (completed.rejected) forget(task.id);
+      return completed.work;
     }
     if (run.task !== JSON.stringify(task))
       throw new Error("This launch identity is already in use.");
@@ -413,6 +444,9 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
 
   return {
     wait,
+    verifyDirectory(payload: PluginHookPayload<"agent.create.before">, context: PluginHookContext) {
+      return verifyCoordinatorDirectory(payload, context, delivered);
+    },
     async create(request: CoordinatorRequest, paseo: Paseo): Promise<CoordinatorResult> {
       const { task, workspace } = request;
       const pending = { pending: true as const, workspaceId: workspace.id };
@@ -425,20 +459,25 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
       }
       const { id } = task;
       const fingerprint = JSON.stringify(task);
-      const work = createCoordinator(request, paseo, store, lifetime.signal, track).then(
-        (result) => {
-          if (!lifetime.signal.aborted) {
-            // A bounded delivery cache bridges gaps between wait calls. Its
-            // expiry has no role in determining whether cleanup is safe.
-            clearTimeout(finished.get(id)?.expiry);
-            const expiry = setTimeout(() => finished.delete(id), 120_000);
-            finished.set(id, { task: fingerprint, result, expiry });
-          }
-          return result;
+      forget(id);
+      const work = createCoordinator(request, paseo, store, lifetime.signal, (creation) => {
+        submitting.add(id);
+        const settled = () => delivered(id);
+        creation.then(settled, settled);
+      });
+      const call = sharedOperation<CoordinatorResult>(
+        work,
+        pending,
+        waitMs,
+        (answered, rejected) => {
+          active.delete(id);
+          if (lifetime.signal.aborted || (rejected && answered)) return;
+          // Bridge gaps between polls, including a rejected SDK promise.
+          // Cancellation acknowledges structured failures, so a stopped
+          // waiter cannot consume the only copy before Check again.
+          const expiry = setTimeout(() => forget(id), 120_000);
+          finished.set(id, { task: fingerprint, work, rejected, expiry });
         },
-      );
-      const call = sharedOperation<CoordinatorResult>(work, pending, waitMs, () =>
-        active.delete(task.id),
       );
       active.set(task.id, {
         kind: "create",
@@ -453,6 +492,7 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
       const current = active.get(runId);
       if (lifetime.signal.aborted || current?.kind === "create") return "pending";
       if (current) return current.workspaceId === workspace?.id ? current.call.wait() : "pending";
+      forget(runId);
       const call = sharedOperation<CancelResult>(
         cancelCoordinator(request, paseo),
         "pending",
@@ -468,7 +508,18 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
       active.clear();
       for (const { expiry } of finished.values()) clearTimeout(expiry);
       finished.clear();
-      await Promise.allSettled(submitted);
+      if (!submitting.size) return;
+      // The host may already have closed hooks. Leave any unacknowledged
+      // handoff to reconciliation well before the host shutdown deadline.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, UNLOAD_WAIT_MS);
+        drained = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      drained = undefined;
+      submitting.clear();
     },
   };
 }

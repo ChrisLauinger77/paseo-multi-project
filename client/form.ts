@@ -20,6 +20,17 @@ export interface TaskFormState {
   error: string | null;
   result: { agentId: string; workspaceId: string } | null;
 }
+function draftInput({
+  task,
+  attachments,
+  projects,
+  isolation,
+  config,
+}: TaskFormState | TaskLaunch) {
+  if (!task.trim() || !projects.length || !config) return null;
+  return { task, attachments, projects, isolation, config };
+}
+
 export function createTaskForm() {
   let state: TaskFormState = {
     task: "",
@@ -101,16 +112,11 @@ export function createTaskForm() {
       if (state.pending) return null;
       // Edits made while detached are a draft. Check again always follows
       // the original request until its outcome is known.
-      const draft = state.background && attempt ? attempt.request : state;
+      const background = state.background;
+      const draft = background && attempt ? attempt.request : state;
       if (draft === state && (state.attachmentPending || state.attachmentError)) return null;
-      if (!draft.task.trim() || !draft.projects.length || !draft.config) return null;
-      const input = {
-        task: draft.task,
-        attachments: draft.attachments,
-        projects: draft.projects,
-        isolation: draft.isolation,
-        config: draft.config,
-      };
+      const input = draftInput(draft);
+      if (!input) return null;
       const fingerprint = JSON.stringify(input);
       const current = ++submission;
       publish({ pending: true, canRetry: false, error: null, result: null });
@@ -146,11 +152,17 @@ export function createTaskForm() {
         return result;
       } catch (error) {
         if (current !== submission) return null;
+        const message = error instanceof Error ? error.message : String(error);
+        const currentDraft = JSON.stringify(draftInput(state));
         publish({
           pending: false,
           waiting: false,
-          canRetry: attempt?.fingerprint === fingerprint,
-          error: error instanceof Error ? error.message : String(error),
+          background: false,
+          canRetry: attempt?.fingerprint === currentDraft,
+          error: background
+            ? message +
+              " The original task may still start. Check Recent tasks before starting another."
+            : message,
         });
         return null;
       }

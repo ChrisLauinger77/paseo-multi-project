@@ -231,3 +231,45 @@ it("keeps the pending error and original request across edits until the run reso
   expect(await form.submit(client)).toEqual({ agentId: "2", workspaceId: "two" });
   expect(tasks).toEqual(["1 Update tests", "1 Update tests", "2 Edited"]);
 });
+
+it.each([false, true])("releases the draft when Check again throws, edited=%s", async (edit) => {
+  const form = ready();
+  let ids = 0;
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const launches: string[] = [];
+  const client = {
+    prepare: async () => ({ id: String(++ids) }),
+    launch: async (request: { id: string; task: string }, waiting: () => boolean) => {
+      launches.push(request.id + " " + request.task);
+      if (launches.length === 1) {
+        waiting();
+        await gate;
+        return { pending: true as const, workspaceId: "first" };
+      }
+      if (launches.length === 2) throw new Error("Connection lost");
+      return { agentId: request.id, workspaceId: "next" };
+    },
+  };
+  const first = form.submit(client);
+  await Promise.resolve();
+  form.stopWaiting();
+  if (edit) form.setTask("Edited");
+  expect(await form.submit(client)).toBeNull();
+  finish();
+  expect(await first).toBeNull();
+  expect(form.getState()).toMatchObject({
+    background: false,
+    canRetry: !edit,
+    error: expect.stringMatching(/Connection lost.*original task may still start/),
+  });
+  const id = edit ? "2" : "1";
+  expect(await form.submit(client)).toEqual({ agentId: id, workspaceId: "next" });
+  expect(launches).toEqual([
+    "1 Update tests",
+    "1 Update tests",
+    edit ? "2 Edited" : "1 Update tests",
+  ]);
+});

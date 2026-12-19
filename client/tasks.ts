@@ -93,7 +93,7 @@ async function cancelLaunch(
   if (status === "retained")
     throw new Error(
       message +
-        " Paseo did not confirm delivery. The workspace was kept. Retry uses the same launch.",
+        " Paseo did not confirm delivery. The workspace was kept. Check Recent tasks and retry after correcting the error.",
     );
   if (status === "gone")
     return { retryWithNewIdentity: true, workspaceId: workspace?.id ?? null, error: message };

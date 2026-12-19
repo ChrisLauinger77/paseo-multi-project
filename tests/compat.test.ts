@@ -407,6 +407,214 @@ test("retries join slow startup without revalidating even with a skewed app cloc
   }
 }, 60000);
 
+test("the daemon binds a hidden workspace by ID even without the agent hook", async () => {
+  const f = await fixture();
+  try {
+    await f.driver.disablePlugin("paseo-multi-project");
+    const ws = await f.paseo.workspaces.create({ source: { kind: "managed_directory" } });
+    const actual = ws.current()!;
+    const forged = f.paseo.workspaces.ref({
+      ...actual,
+      workspaceDirectory: f.request.projects[0]!.projectRootPath,
+    });
+    const agent = await forged.agents.create({
+      config: { provider: f.request.config.provider + "/" + f.request.config.model },
+      agentId: f.request.id,
+    });
+    const record = (await agent.refresh())!.agent;
+    expect(record.workspaceId).toBe(ws.id);
+    expect(record.cwd).toBe(actual.workspaceDirectory);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("a missing or delayed workspace hook cannot prevent a No project launch", async () => {
+  const f = await fixture();
+  const release = deferred();
+  try {
+    await f.driver.disablePlugin("paseo-multi-project");
+    const ws = await f.paseo.workspaces.create({
+      source: { kind: "managed_directory" },
+      metadata: { [RUN_METADATA]: f.request.id },
+    });
+    const workspace = coordinatorWorkspaceSchema.parse(ws.current());
+    await f.driver.enablePlugin("paseo-multi-project");
+    // Simulate the old workspace.create.after notification arriving only
+    // after the new instance has submitted the coordinator.
+    const late = release.promise.then(() =>
+      ws.setMetadata({ "multi-project.directory": workspace.workspaceDirectory }),
+    );
+    try {
+      expect((await ws.refresh())?.metadata?.["multi-project.directory"]).toBeUndefined();
+      expect(await f.create({ task: f.request, workspace })).toEqual({
+        agentId: f.request.id,
+        workspaceId: ws.id,
+      });
+      expect((await f.paseo.agents.ref(f.request.id).refresh())?.agent.cwd).toBe(
+        workspace.workspaceDirectory,
+      );
+    } finally {
+      release.resolve();
+      await late;
+    }
+    expect(await f.launch()).toEqual({ agentId: f.request.id, workspaceId: ws.id });
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("a lost submission expires before cleanup on a later failed preflight", async () => {
+  const f = await fixture();
+  const store = new AttachmentStore(f.attachmentDirectory);
+  const launches = coordinatorLaunches(store, 250);
+  const lost = deferred();
+  try {
+    const interrupted = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const handle = f.paseo.workspaces.ref(input);
+          return {
+            ...handle,
+            agents: {
+              async create() {
+                await lost.promise;
+                throw new Error("Transport interrupted");
+              },
+            },
+          };
+        },
+      },
+    };
+    let submission!: CoordinatorRequest;
+    const api = {
+      ...f,
+      wait: async (task: TaskLaunch) => launches.wait(task),
+      create: (input: CoordinatorRequest) => {
+        submission = input;
+        return launches.create(input, interrupted);
+      },
+    };
+    expect(await launchTask(f.request, f.paseo, api)).toMatchObject({ pending: true });
+    const ws = f.paseo.workspaces.ref(submission.workspace.id);
+    const marker = (await ws.refresh())?.metadata?.["multi-project.awaiting-hook"];
+    expect(marker).toMatchObject({
+      expiresAt: expect.any(Number),
+      directory: submission.workspace.workspaceDirectory,
+    });
+    lost.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    // No listener was attached when the promise rejected.
+    await expect(launchTask(f.request, f.paseo, api)).rejects.toThrow("Transport interrupted");
+    expect(await launches.wait(f.request)).toBeNull();
+    await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
+    await expect(launchTask(f.request, f.paseo, f)).rejects.toThrow(
+      /Enable Paseo tools.*workspace was kept/,
+    );
+    await access(submission.workspace.workspaceDirectory);
+    // Expire only the handoff, without changing either machine's clock.
+    await ws.setMetadata({
+      "multi-project.awaiting-hook": {
+        directory: submission.workspace.workspaceDirectory,
+        expiresAt: Date.now() - 1,
+      },
+    });
+    expect(await launchTask(f.request, f.paseo, f)).toMatchObject({
+      retryWithNewIdentity: true,
+      workspaceId: ws.id,
+      error: expect.stringContaining("Enable Paseo tools"),
+    });
+    expect(await ws.refresh()).toBeNull();
+    await expect(access(submission.workspace.workspaceDirectory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await f.create(submission)).toMatchObject({ cancelled: true });
+    expect((await f.paseo.agents.list()).entries).toEqual([]);
+  } finally {
+    lost.resolve();
+    await launches.dispose();
+    await f.close();
+  }
+}, 60000);
+
+test("a retained launch retries immediately when tools are enabled again", async () => {
+  const f = await fixture();
+  try {
+    let workspaceId!: string;
+    const first = launchTask(f.request, f.paseo, {
+      ...f,
+      create: async (request) => {
+        workspaceId = request.workspace.id;
+        await f.paseo.workspaces
+          .ref(workspaceId)
+          .setMetadata({ "multi-project.awaiting-hook": true });
+        await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
+        return f.create(request);
+      },
+    });
+    await expect(first).rejects.toThrow(/Enable Paseo tools.*workspace was kept/);
+    const marker = (await f.paseo.workspaces.ref(workspaceId).refresh())?.metadata?.[
+      "multi-project.awaiting-hook"
+    ];
+    expect(marker).toMatchObject({ expiresAt: expect.any(Number) });
+    await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: true } });
+    expect(await f.wait(f.request)).toBeNull();
+    expect(await f.launch()).toEqual({ agentId: f.request.id, workspaceId });
+    expect((await f.paseo.agents.list()).entries).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("unload returns within the shutdown window while the provider remains blocked", async () => {
+  const f = await fixture();
+  const launches = coordinatorLaunches(new AttachmentStore(f.attachmentDirectory));
+  f.startup.hold = true;
+  try {
+    const first = launchTask(f.request, f.paseo, {
+      ...f,
+      create: (request) => launches.create(request, f.paseo),
+    });
+    await f.startup.entered.promise;
+    // The real hook runs in the isolated plugin process. This separate
+    // caller never sees its acknowledgement and must bound its own wait.
+    const before = performance.now();
+    await launches.dispose();
+    expect(performance.now() - before).toBeLessThan(1800);
+    expect(await first).toMatchObject({ pending: true });
+    expect(await f.paseo.agents.ref(f.request.id).refresh()).toBeNull();
+    f.startup.release.resolve();
+    await expect
+      .poll(async () => (await f.paseo.agents.ref(f.request.id).refresh())?.agent.id)
+      .toBe(f.request.id);
+  } finally {
+    f.startup.release.resolve();
+    await f.close();
+  }
+}, 60000);
+
+test("stock SDK reports missing records through metadata, commands and directory replay", async () => {
+  const f = await fixture();
+  try {
+    const agent = f.paseo.agents.ref(f.request.id);
+    await expect(agent.setMetadata({})).rejects.toThrow("Agent not found: " + f.request.id);
+    expect((await agent.commands()).error).toBe("Agent not found: " + f.request.id);
+    const create = () =>
+      f.paseo.workspaces.create({
+        source: { kind: "managed_directory" },
+        idempotencyKey: "multi-project:" + f.request.id + ":context",
+        metadata: { [RUN_METADATA]: f.request.id },
+      });
+    const ws = await create();
+    await ws.archive();
+    await expect(create()).rejects.toThrow(/^Directory not found: /);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
 test("an abandoned registration marker cannot keep a failed retry pending after a restart", async () => {
   const f = await fixture();
   try {
@@ -814,6 +1022,10 @@ test("metadata writes wait for registration and stalled provider calls return pe
 
     // Exercise the ordering directly, independently of the plugin's timeout.
     const agent = f.paseo.agents.ref(f.request.id);
+    let commandsSettled = false;
+    const listing = agent.commands().then(() => {
+      commandsSettled = true;
+    });
     let settled = false;
     const write = agent.setMetadata({}).then(() => {
       settled = true;
@@ -822,6 +1034,13 @@ test("metadata writes wait for registration and stalled provider calls return pe
     const request = { runId: f.request.id, workspace: submission.workspace };
     expect(await launches.cancel(request, f.paseo)).toBe("pending");
     expect((await workspace.refresh())?.metadata?.[CANCELLED_METADATA]).toBeUndefined();
+    // Even an expired handoff cannot overrule registration in progress.
+    await workspace.setMetadata({
+      "multi-project.awaiting-hook": {
+        directory: submission.workspace.workspaceDirectory,
+        expiresAt: Date.now() - 1,
+      },
+    });
     // Simulate a future host returning a premature missing-agent code
     // on a fresh instance, even though its creation hook admitted this run.
     const earlyMiss = {
@@ -853,8 +1072,10 @@ test("metadata writes wait for registration and stalled provider calls return pe
     reloaded.dispose();
     expect(await waiting).toBe("pending");
     expect(settled).toBe(false);
+    expect(commandsSettled).toBe(false);
     f.startup.release.resolve();
-    await write;
+    await Promise.all([write, listing]);
+    expect(commandsSettled).toBe(true);
     expect(settled).toBe(true);
     expect(await f.launch()).toEqual({ agentId: f.request.id, workspaceId: workspace.id });
     expect((await workspace.refresh())?.metadata?.[CANCELLED_METADATA]).toBeUndefined();

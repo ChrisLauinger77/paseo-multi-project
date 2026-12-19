@@ -13,12 +13,7 @@ import {
 } from "./shared/contracts";
 import { AttachmentStore } from "./server/attachments";
 import { sessionOpenHook } from "./server/session-hook";
-import {
-  validateLaunch,
-  coordinatorLaunches,
-  recordLaunchDirectory,
-  verifyCoordinatorDirectory,
-} from "./server/tasks";
+import { validateLaunch, coordinatorLaunches } from "./server/tasks";
 import { readCatalog, readFeatures } from "./server/catalog";
 import { agentDefaults } from "./shared/agent-defaults";
 
@@ -35,12 +30,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(waitForLaunchRpc, (input) => launches.wait(input));
   server.handle(coordinatorRpc, (input, { paseo }) => launches.create(input, paseo));
   server.handle(cancelLaunchRpc, (input, { paseo }) => launches.cancel(input, paseo));
-  const removeDirectory = server.addHook("workspace.create.after", recordLaunchDirectory);
-  const removeCreate = server.addHook("agent.create.before", verifyCoordinatorDirectory);
+  const removeCreate = server.addHook("agent.create.before", launches.verifyDirectory);
   const removeOpen = server.addHook("agent.open.before", sessionOpenHook(attachments));
   return async () => {
     await launches.dispose();
-    removeDirectory();
     removeCreate();
     removeOpen();
   };
