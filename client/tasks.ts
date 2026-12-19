@@ -54,19 +54,29 @@ async function failedLaunch(
 }
 
 function hasSubmission(metadata: Record<string, unknown> | undefined) {
-  return Object.keys(metadata ?? {}).some((key) => key.startsWith(SUBMISSION_PREFIX));
+  return Object.entries(metadata ?? {}).some(
+    ([key, value]) =>
+      key.startsWith(SUBMISSION_PREFIX) && (typeof value !== "number" || value > Date.now()),
+  );
 }
 
-async function validationFailure(
+async function cancelLaunch(
   paseo: TaskApi,
   runId: string,
   error: unknown,
   workspaceId?: string,
-) {
+  alreadyCancelled = false,
+): Promise<TaskLaunchResult> {
   const id = workspaceId ?? (await findLaunchWorkspace(paseo, runId));
   if (!id) throw error;
   const workspace = paseo.workspaces.ref(id);
   const snapshot = await workspace.refresh();
+  if (!snapshot && alreadyCancelled)
+    return {
+      retryWithNewIdentity: true,
+      workspaceId: id,
+      error: error instanceof Error ? error.message : String(error),
+    };
   if (
     !snapshot ||
     snapshot.id !== id ||
@@ -77,11 +87,20 @@ async function validationFailure(
 
   // Empty does not imply idle. Cancel late requests and check the daemon's
   // merged metadata for a submission that raced our refresh.
-  await workspace.setMetadata({ [CANCELLED_METADATA]: true });
+  const expired = Object.keys(snapshot.metadata ?? {}).filter((key) =>
+    key.startsWith(SUBMISSION_PREFIX),
+  );
+  await workspace.setMetadata({
+    ...Object.fromEntries(expired.map((key) => [key, null])),
+    [CANCELLED_METADATA]: true,
+  });
   const metadata = workspace.current()?.metadata;
   if (metadata?.[RUN_METADATA] !== runId || !metadata[CANCELLED_METADATA]) throw error;
-  if (hasSubmission(metadata)) {
-    await workspace.setMetadata({ [CANCELLED_METADATA]: null });
+  // A successful submission can clear its marker between the first agent
+  // lookup and cancellation. Check again after closing admission.
+  if (hasSubmission(metadata) || (await paseo.agents.ref(runId).refresh())?.agent) {
+    if (!snapshot.metadata?.[CANCELLED_METADATA])
+      await workspace.setMetadata({ [CANCELLED_METADATA]: null });
     throw error;
   }
   return failedLaunch(paseo, runId, id, error instanceof Error ? error.message : String(error));
@@ -112,7 +131,7 @@ export async function launchTask(
   try {
     await validate(input);
   } catch (error) {
-    return validationFailure(paseo, input.id, error);
+    return cancelLaunch(paseo, input.id, error);
   }
   const workspace = await paseo.workspaces.create({
     source: { kind: "managed_directory" },
@@ -124,10 +143,8 @@ export async function launchTask(
     task: input,
     workspace: coordinatorWorkspaceSchema.parse(workspace.current()),
   });
-  if ("validationError" in result)
-    return validationFailure(paseo, input.id, new Error(result.validationError), workspace.id);
-  if ("retryWithNewIdentity" in result)
-    return failedLaunch(paseo, input.id, workspace.id, result.error);
+  if ("error" in result)
+    return cancelLaunch(paseo, input.id, new Error(result.error), workspace.id, result.cancelled);
   return result;
 }
 

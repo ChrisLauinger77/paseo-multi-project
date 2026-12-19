@@ -138,13 +138,15 @@ export const coordinatorRpc = defineRpc({
   input: z.object({ task: launchSchema, workspace: coordinatorWorkspaceSchema }),
   output: z.union([
     z.object({ agentId: z.string(), workspaceId: z.string() }),
-    z.object({ validationError: z.string(), workspaceId: z.string() }),
-    z.object({ error: z.string(), workspaceId: z.string(), retryWithNewIdentity: z.literal(true) }),
+    z.object({ error: z.string(), workspaceId: z.string(), cancelled: z.literal(true).optional() }),
   ]),
 });
 export type CoordinatorRequest = z.infer<typeof coordinatorRpc.input>;
 export type CoordinatorResult = z.infer<typeof coordinatorRpc.output>;
-export type TaskLaunchResult = Exclude<CoordinatorResult, { validationError: string }>;
+// Only the app can confirm that no other submission or registered agent remains.
+export type TaskLaunchResult =
+  | Extract<CoordinatorResult, { agentId: string }>
+  | { error: string; workspaceId: string; retryWithNewIdentity: true };
 export const featuresRpc = defineRpc({
   name: "features.read",
   input: z.object({ config: agentConfigSchema, cwd: z.string().optional() }),

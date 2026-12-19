@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginHookPayload } from "@getpaseo/plugin/server";
 import {
   TASK_LABEL,
   deriveTitle,
@@ -19,6 +19,21 @@ import { AttachmentStore, isVisionImage } from "./attachments";
 import { listProjects, validateTargets } from "./projects";
 import { buildOrchestrationPrompt } from "../shared/prompt";
 import { readFeatures } from "./catalog";
+
+// Only rejected calls without a terminal event enter this grace period.
+// A call still awaiting the daemon has no deadline.
+const UNKNOWN_GRACE_MS = 5 * 60 * 1000;
+const DIRECTORY_METADATA = "multi-project.coordinator-directory";
+
+// Paseo resolves the actual cwd from the active workspace before this hook.
+// Reject any discrepancy before the provider opens a session.
+export async function verifyCoordinatorDirectory({
+  request,
+}: PluginHookPayload<"agent.create.before">) {
+  const claimed = request.metadata?.[DIRECTORY_METADATA];
+  if (claimed !== undefined && (!request.workspaceId || request.config.cwd !== claimed))
+    throw new Error("Coordinator directory does not match the host workspace.");
+}
 
 async function checkLaunch(
   raw: TaskLaunch,
@@ -80,6 +95,8 @@ async function coordinatorWorkspace(
       current.metadata?.[RUN_METADATA] !== runId)
   )
     throw new Error("Expected this launch's No project workspace.");
+  if (current && current.workspaceDirectory !== snapshot.workspaceDirectory)
+    throw new Error("Coordinator directory does not match the host workspace.");
   // The SDK expects its entire snapshot, including opaque host fields that
   // the RPC passes through. Only the ID and directory are used for placement.
   type Workspace = NonNullable<typeof current>;
@@ -108,6 +125,12 @@ export async function createCoordinator(
     metadata[CANCELLED_METADATA]
   ) {
     await workspace.setMetadata({ [submission]: null });
+    if (metadata?.[RUN_METADATA] === task.id && metadata[CANCELLED_METADATA])
+      return {
+        workspaceId: workspace.id,
+        cancelled: true,
+        error: "This launch was cancelled. Start the task again.",
+      };
     throw new Error("Workspace unavailable for coordinator creation.");
   }
   const title = deriveTitle(task.task);
@@ -117,7 +140,7 @@ export async function createCoordinator(
   } catch (error) {
     await workspace.setMetadata({ [submission]: null });
     return {
-      validationError: error instanceof Error ? error.message : String(error),
+      error: error instanceof Error ? error.message : String(error),
       workspaceId: workspace.id,
     };
   }
@@ -131,9 +154,12 @@ export async function createCoordinator(
     provider: `${input.config.provider}/${input.config.model}`,
   };
   let failedBeforeRegistration = false;
+  let terminal = false;
+  let coordinator;
   try {
-    const coordinator = await workspace.agents.create({
+    coordinator = await workspace.agents.create({
       onEvent: (snapshot) => {
+        terminal = snapshot.phase === "completed" || snapshot.phase === "failed";
         failedBeforeRegistration =
           snapshot.phase === "failed" &&
           snapshot.outcomeUnknown === false &&
@@ -141,6 +167,7 @@ export async function createCoordinator(
           !snapshot.agent;
       },
       agentId: input.id,
+      metadata: { [DIRECTORY_METADATA]: snapshot.workspaceDirectory },
       config: agentConfig,
       title,
       attachments: attachments.map((file) => ({ type: "uploaded_file" as const, ...file })),
@@ -159,14 +186,21 @@ export async function createCoordinator(
         attachments,
       }),
     });
-    return { agentId: coordinator.id, workspaceId: workspace.id };
   } catch (error) {
-    // Missing progress, lost responses and partially created agents remain ambiguous.
+    // A terminal daemon event ends this invocation, even when the outcome
+    // needs reconciliation. A transport failure can precede registration.
+    await workspace.setMetadata({
+      [submission]: terminal ? null : Date.now() + UNKNOWN_GRACE_MS,
+      // Close admission in the same patch, even if the app loses this reply.
+      ...(failedBeforeRegistration ? { [CANCELLED_METADATA]: true } : {}),
+    });
     if (!failedBeforeRegistration) throw error;
     return {
       error: error instanceof Error ? error.message : String(error),
       workspaceId: workspace.id,
-      retryWithNewIdentity: true as const,
+      cancelled: true,
     };
   }
+  await workspace.setMetadata({ [submission]: null });
+  return { agentId: coordinator.id, workspaceId: workspace.id };
 }

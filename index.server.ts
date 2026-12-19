@@ -11,7 +11,7 @@ import {
 } from "./shared/contracts";
 import { AttachmentStore } from "./server/attachments";
 import { sessionOpenHook } from "./server/session-hook";
-import { validateLaunch, createCoordinator } from "./server/tasks";
+import { validateLaunch, createCoordinator, verifyCoordinatorDirectory } from "./server/tasks";
 import { readCatalog, readFeatures } from "./server/catalog";
 import { agentDefaults } from "./shared/agent-defaults";
 
@@ -25,5 +25,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(featuresRpc, (input, { paseo }) => readFeatures(input, paseo));
   server.handle(validateLaunchRpc, (input, { paseo }) => validateLaunch(input, paseo, attachments));
   server.handle(coordinatorRpc, (input, { paseo }) => createCoordinator(input, paseo, attachments));
-  return server.addHook("agent.open.before", sessionOpenHook(attachments));
+  const removeCreate = server.addHook("agent.create.before", verifyCoordinatorDirectory);
+  const removeOpen = server.addHook("agent.open.before", sessionOpenHook(attachments));
+  return () => {
+    removeCreate();
+    removeOpen();
+  };
 }

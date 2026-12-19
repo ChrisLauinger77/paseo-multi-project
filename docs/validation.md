@@ -1,5 +1,13 @@
 # Validation
 
+## Cancellation recovery and coordinator placement — 2026-12-19
+
+The stock 0.22.0 daemon resolves the working directory by workspace ID before calling `agent.create.before`. The placement test sent a selected repository’s path with a genuine No project ID and matching metadata. The hook rejected the mismatch before the test provider opened a coordinator session. A second test replayed the request after a confirmed startup failure and directory removal. The RPC returned a cancelled result and made no further provider attempt.
+
+Fault injection at the SDK boundary covered both a terminal unknown outcome and a rejected call with no final event, each without a registered agent. The latter preserved the workspace during the grace period. The test advanced the deadline through the public workspace API and verified cleanup on another failed preflight. It did not wait five minutes or change the daemon clock. Dropping the acknowledgement of a successful cancellation also exercised the form’s transition from retry to a fresh launch with exactly one agent.
+
+The isolated Node 22.24.0 installation passed 31 unit tests, 36 compatibility tests (94.06 seconds), and seven Chromium tests (44.4 seconds). The 20 MiB image check passed with a 2,176-byte coordinator request after host import. Typecheck, lint, formatting and the 39-file package dry run passed. No paid provider, native device or live relay was used.
+
 ## Coordination between retry and cleanup — 2026-12-19
 
 On stock Paseo 0.22.0, a test held coordinator creation before agent registration while preflight and final validation failed on separate retries. The original workspace survived and the retries recovered the same agent. Other tests dropped a request before submission, failed retry validation and verified that cleanup removed the empty directory or preserved a file. Delayed requests could not start a coordinator after cancellation. A separate test submitted the coordinator between the workspace refresh and cancellation and verified that the client withdrew cancellation.
