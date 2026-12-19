@@ -153,13 +153,13 @@ export const cancelLaunchRpc = defineRpc({
   name: "tasks.cancel",
   // Without a unique workspace, check registration only.
   input: z.object({ runId: z.uuid(), workspace: coordinatorWorkspaceSchema.nullable() }),
-  output: z.enum(["pending", "registered", "cancelled", "gone"]),
+  output: z.enum(["pending", "registered", "cancelled", "gone", "retained"]),
 });
 export type CancelRequest = z.infer<typeof cancelLaunchRpc.input>;
 export type CancelResult = z.infer<typeof cancelLaunchRpc.output>;
 export type TaskLaunchResult =
   | Extract<CoordinatorResult, { agentId: string }>
-  | { pending: true; workspaceId: string | null }
+  | { pending: true; workspaceId: string | null; error?: string }
   | { error: string; workspaceId: string | null; retryWithNewIdentity: true };
 export const featuresRpc = defineRpc({
   name: "features.read",

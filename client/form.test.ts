@@ -199,3 +199,35 @@ it("ignores a late result after Stop waiting and checks the same run again", asy
   expect(form.getState()).toMatchObject({ result, background: false, waiting: false });
   expect(preparations).toBe(1);
 });
+
+it("keeps the pending error and original request across edits until the run resolves", async () => {
+  const form = ready();
+  let ids = 0;
+  const tasks: string[] = [];
+  const client = {
+    prepare: async () => ({ id: String(++ids) }),
+    launch: async (request: { id: string; task: string }) => {
+      tasks.push(request.id + " " + request.task);
+      if (tasks.length === 1)
+        return { pending: true as const, workspaceId: "one", error: "Enable Paseo tools" };
+      if (tasks.length === 2)
+        return {
+          retryWithNewIdentity: true as const,
+          workspaceId: "one",
+          error: "Provider unavailable",
+        };
+      return { agentId: request.id, workspaceId: "two" };
+    },
+  };
+  await form.submit(client);
+  form.setTask("Edited");
+  expect(form.getState()).toMatchObject({ error: "Enable Paseo tools", background: true });
+  await form.submit(client);
+  expect(form.getState()).toMatchObject({
+    error: "Provider unavailable",
+    background: false,
+    canRetry: false,
+  });
+  expect(await form.submit(client)).toEqual({ agentId: "2", workspaceId: "two" });
+  expect(tasks).toEqual(["1 Update tests", "1 Update tests", "2 Edited"]);
+});

@@ -30,7 +30,7 @@ import { createTaskRefresh } from "./task-refresh";
 export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const [form] = useState(createTaskForm);
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
-  useEffect(() => form.stopWaiting, [form]);
+  useEffect(() => form.dispose, [form]);
   const defaults = useSettings(agentDefaults);
   const readCatalog = useRpc(catalogRpc),
     create = useRpc(coordinatorRpc),
@@ -125,17 +125,18 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const canWorktree = state.projects.every((p) => p.projectKind === "git");
   const canSubmit =
     !state.pending &&
-    !state.attachmentPending &&
-    !state.attachmentError &&
-    Boolean(state.task.trim() && state.projects.length && state.config) &&
-    // Recovery by run ID stays available if the provider catalog changes.
-    (state.canRetry ||
-      (!missing &&
-        !catalogIssue &&
-        !unavailable &&
-        features.isSuccess &&
-        !features.isPlaceholderData &&
-        catalog.isSuccess));
+    (state.background ||
+      (!state.attachmentPending &&
+        !state.attachmentError &&
+        Boolean(state.task.trim() && state.projects.length && state.config) &&
+        // Recovery by run ID stays available if the provider catalog changes.
+        (state.canRetry ||
+          (!missing &&
+            !catalogIssue &&
+            !unavailable &&
+            features.isSuccess &&
+            !features.isPlaceholderData &&
+            catalog.isSuccess))));
   const styles = useMemo(
     () => ({
       page: { flex: 1, backgroundColor: theme.colors.surface0 },
@@ -365,7 +366,8 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
       ) : null}
       {state.background ? (
         <Text style={styles.muted}>
-          Startup may still finish. Check Recent tasks before starting another task.
+          Startup may still finish. Check again follows the original task. Your edits stay in the
+          form.
         </Text>
       ) : null}
       {state.result ? (

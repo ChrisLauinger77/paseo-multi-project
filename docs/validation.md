@@ -1,5 +1,17 @@
 # Validation
 
+## Coordinator results across polls and reloads — 2026-12-19
+
+This run supersedes the earlier registration-marker behavior below. A plugin reload during provider startup exercised both outcomes. Successful registration recovered the same coordinator. After rejection the retry reported “Provider unavailable”, released the identity and verified both workspace archival and directory removal. A separate test seeded the legacy marker before reloading the plugin to simulate an interrupted launch. A pending cancellation exposed the disabled-tools error and the next check completed cleanup. The test did not kill a live daemon.
+
+An injected cancellation during the creation hook left no marker behind. A premature missing-agent response during real provider startup did not permit archival. These tests cover the observed ordering of metadata and command-list requests on the pinned daemon. The SDK offers no dedicated registration-status query.
+
+A delayed SDK submission held disposal open while the isolated host disabled the plugin. With server-style workspace visibility, a forged retry was rejected even with the hook closed. Cancellation retained the genuine request’s directory until registration. A separate test lost delivery before any host acknowledgement, checked the cleanup warning, restored the provider configuration and recovered the original workspace and run ID. A failure event followed by confirmed absence still permitted cleanup.
+
+The form test stopped waiting, changed the draft and delivered a provider rejection between polls. The detached waiter performed no cleanup. **Check again** retrieved the original error and cleaned up exactly once. Chromium edited the prompt during a startup held beyond 15 seconds and opened the single original coordinator.
+
+An isolated Node 22.24.0 installation with stock Paseo 0.22.0 passed 33 unit tests, 53 daemon compatibility tests (133.64 seconds) and eight Chromium tests (1.1 minutes). Typecheck, lint, formatting, the 39-file package dry run and packed-source loading passed. A separate local test provider received eight images totaling 20 MiB with a 2,176-byte coordinator request. The run did not use a paid provider, native device or live relay.
+
 ## Shared coordinator startup and recovery — 2026-12-19
 
 This revision replaces the 15-second operation eviction described below. An isolated stock Paseo 0.22.0 provider stayed blocked while twenty retries joined one creation. The test counted one attachment resolution and one provider session. Separate tests verified that retries skipped preflight while the provider was unavailable and that unloading during attachment validation prevented the later call to `agents.create`.

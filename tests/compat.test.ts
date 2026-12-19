@@ -21,7 +21,11 @@ import { AttachmentStore } from "../server/attachments";
 import { access, writeFile, readFile, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { archiveTask } from "../client/archive";
-import { createCoordinator, coordinatorLaunches } from "../server/tasks";
+import {
+  createCoordinator,
+  coordinatorLaunches,
+  verifyCoordinatorDirectory,
+} from "../server/tasks";
 import { launchTask, listTasks } from "../client/tasks";
 import { createTaskForm } from "../client/form";
 import { sortProjects } from "../shared/projects";
@@ -212,10 +216,24 @@ test.each([true, false])(
       );
       await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
       expect(entries).toEqual([]);
-      const result = await launchTask(f.request, f.paseo, f);
-      expect(result).toMatchObject({ retryWithNewIdentity: true, workspaceId: workspace.id });
-      expect(await workspace.refresh()).toBeNull();
-      expect((await f.paseo.agents.list()).entries).toEqual([]);
+      const retry = launchTask(f.request, f.paseo, f);
+      if (terminal) {
+        expect(await retry).toMatchObject({
+          retryWithNewIdentity: true,
+          workspaceId: workspace.id,
+        });
+        expect(await workspace.refresh()).toBeNull();
+        expect((await f.paseo.agents.list()).entries).toEqual([]);
+      } else {
+        // With no event or hook acknowledgement the request could still
+        // arrive during unload. Keep the directory and both daemon keys.
+        await expect(retry).rejects.toThrow(/Enable Paseo tools.*workspace was kept/);
+        expect((await workspace.refresh())?.metadata?.[CANCELLED_METADATA]).toBeUndefined();
+        await access(request.workspace.workspaceDirectory);
+        expect((await f.paseo.agents.list()).entries).toEqual([]);
+        await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: true } });
+        expect(await f.launch()).toEqual({ agentId: f.request.id, workspaceId: workspace.id });
+      }
     } finally {
       await f.close();
     }
@@ -389,6 +407,247 @@ test("retries join slow startup without revalidating even with a skewed app cloc
   }
 }, 60000);
 
+test("an abandoned registration marker cannot keep a failed retry pending after a restart", async () => {
+  const f = await fixture();
+  try {
+    const ws = await f.paseo.workspaces.create({
+      source: { kind: "managed_directory" },
+      metadata: { [RUN_METADATA]: f.request.id, "multi-project.registration-started": true },
+    });
+    const directory = ws.current()!.workspaceDirectory;
+    await f.driver.reloadPlugin("paseo-multi-project");
+    await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
+    expect(
+      await launchTask(f.request, f.paseo, { ...f, cancel: async () => "pending" as const }),
+    ).toMatchObject({
+      pending: true,
+      workspaceId: ws.id,
+      error: expect.stringContaining("Enable Paseo tools"),
+    });
+    const result = await launchTask(f.request, f.paseo, f);
+    expect(result).toMatchObject({
+      workspaceId: ws.id,
+      retryWithNewIdentity: true,
+      error: expect.stringContaining("Enable Paseo tools"),
+    });
+    expect(await ws.refresh()).toBeNull();
+    await expect(access(directory)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("a cancellation racing the creation hook cannot leave a pending marker", async () => {
+  const f = await fixture();
+  try {
+    const ws = await f.paseo.workspaces.create({
+      source: { kind: "managed_directory" },
+      metadata: {
+        [RUN_METADATA]: f.request.id,
+        "multi-project.awaiting-hook": true,
+        "multi-project.registration-started": true,
+      },
+    });
+    const workspace = coordinatorWorkspaceSchema.parse(ws.current());
+    const directory = workspace.workspaceDirectory;
+    const racing = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const handle = f.paseo.workspaces.ref(input);
+          return {
+            ...handle,
+            async setMetadata(patch: Parameters<typeof handle.setMetadata>[0]) {
+              await ws.setMetadata({ [CANCELLED_METADATA]: true });
+              await handle.setMetadata(patch);
+            },
+          };
+        },
+      },
+    };
+    await expect(
+      verifyCoordinatorDirectory(
+        {
+          request: {
+            workspaceId: ws.id,
+            config: { cwd: directory, provider: "codex" },
+            metadata: { [LAUNCH_METADATA]: { runId: f.request.id, directory } },
+          },
+        },
+        { paseo: racing, signal: new AbortController().signal },
+      ),
+    ).rejects.toThrow("launch was cancelled");
+    const metadata = (await ws.refresh())!.metadata!;
+    expect(metadata["multi-project.awaiting-hook"]).toBeUndefined();
+    expect(metadata["multi-project.registration-started"]).toBeUndefined();
+    expect(await f.cancel({ runId: f.request.id, workspace })).toBe("cancelled");
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("Stop waiting leaves a failure between polls for Check again, even after edits", async () => {
+  const f = await fixture();
+  f.startup.hold = true;
+  f.sessionFailures.remaining = 1;
+  const launches = coordinatorLaunches(new AttachmentStore(f.attachmentDirectory), 250);
+  const waiting = deferred();
+  const respond = deferred();
+  try {
+    const form = createTaskForm();
+    form.setTask("FAIL_COORDINATOR_START");
+    form.setConfig(f.request.config);
+    for (const project of f.request.projects) form.toggleProject(project);
+    let request!: CoordinatorRequest;
+    const cancel = vi.fn(f.cancel);
+    const validate = vi.fn(f.validate);
+    let polls = 0;
+    const client = {
+      prepare: vi.fn(async () => ({ id: f.request.id })),
+      launch: (input: TaskLaunch, keepWaiting: (waiting?: boolean) => boolean) =>
+        launchTask(
+          input,
+          f.paseo,
+          {
+            validate,
+            cancel,
+            create: (submission) => {
+              request = submission;
+              return launches.create(submission, f.paseo);
+            },
+            async wait(task) {
+              if (++polls === 2) {
+                waiting.resolve();
+                await respond.promise;
+              }
+              return launches.wait(task);
+            },
+          },
+          keepWaiting,
+        ),
+    };
+    const first = form.submit(client);
+    await Promise.all([f.startup.entered.promise, waiting.promise]);
+    form.stopWaiting();
+    form.setTask("New draft");
+    expect(form.getState()).toMatchObject({ background: true, canRetry: true, task: "New draft" });
+    f.startup.release.resolve();
+    const ws = f.paseo.workspaces.ref(request.workspace.id);
+    await expect
+      .poll(async () => await launches.wait(request.task))
+      .toMatchObject({
+        error: expect.stringContaining("Test provider rejected coordinator startup"),
+      });
+    respond.resolve();
+    expect(await first).toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(await ws.refresh()).not.toBeNull();
+    expect(await form.submit(client)).toBeNull();
+    expect(form.getState()).toMatchObject({
+      error: expect.stringContaining("Test provider rejected coordinator startup"),
+      task: "New draft",
+      canRetry: false,
+      background: false,
+    });
+    expect(client.prepare).toHaveBeenCalledTimes(1);
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(await ws.refresh()).toBeNull();
+    await expect(access(request.workspace.workspaceDirectory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    respond.resolve();
+    f.startup.release.resolve();
+    await launches.dispose();
+    await f.close();
+  }
+}, 60000);
+
+test("unload drains a submitted creation and protects its directory while hooks are closed", async () => {
+  const f = await fixture();
+  const store = new AttachmentStore(f.attachmentDirectory);
+  const launches = coordinatorLaunches(store);
+  const entered = deferred();
+  const release = deferred();
+  try {
+    let submission!: CoordinatorRequest;
+    const delayed = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const ws = f.paseo.workspaces.ref(input);
+          return {
+            ...ws,
+            agents: {
+              async create(options: Parameters<typeof ws.agents.create>[0]) {
+                entered.resolve();
+                await release.promise;
+                return ws.agents.create(options);
+              },
+            },
+          };
+        },
+      },
+    };
+    const first = launchTask(f.request, f.paseo, {
+      ...f,
+      create: (input) => {
+        submission = input;
+        return launches.create(input, delayed);
+      },
+    });
+    await entered.promise;
+    let drained = false;
+    const draining = launches.dispose().then(() => {
+      drained = true;
+    });
+    expect(await first).toMatchObject({ pending: true });
+    await f.driver.disablePlugin("paseo-multi-project");
+    const next = coordinatorLaunches(store);
+    const request = { runId: f.request.id, workspace: submission.workspace };
+    // A forged retry must fail before submission even without the hook.
+    // It must also leave the genuine request's delivery protection intact.
+    const forged = {
+      ...submission,
+      workspace: {
+        ...submission.workspace,
+        workspaceDirectory: f.request.projects[0]!.projectRootPath,
+      },
+    };
+    // Match the server connection, which cannot list No project workspaces.
+    const hidden = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          return { ...f.paseo.workspaces.ref(input), refresh: async () => null };
+        },
+      },
+    };
+    expect(await next.create(forged, hidden)).toMatchObject({
+      error: expect.stringContaining("directory does not match"),
+    });
+    expect(await next.cancel(request, f.paseo)).toBe("retained");
+    expect(drained).toBe(false);
+    await access(submission.workspace.workspaceDirectory);
+    release.resolve();
+    await draining;
+    expect(await next.cancel(request, f.paseo)).toBe("registered");
+    const agent = (await f.paseo.agents.ref(f.request.id).refresh())!.agent;
+    expect(agent.workspaceId).toBe(submission.workspace.id);
+    expect(agent.metadata?.[LAUNCH_METADATA]).toBeUndefined();
+    await access(submission.workspace.workspaceDirectory);
+    await next.dispose();
+  } finally {
+    release.resolve();
+    await launches.dispose();
+    await f.close();
+  }
+}, 60000);
+
 test("unloading during final validation prevents submission after the hook is removed", async () => {
   const f = await fixture();
   const store = new AttachmentStore(f.attachmentDirectory);
@@ -508,15 +767,15 @@ test.each([false, true])(
       f.startup.release.resolve();
       await original;
       if (fail) {
-        // The plugin that received the failure was unloaded. Only a replay
-        // with the same daemon key can confirm the outcome to this instance.
-        expect(await retry).toMatchObject({ pending: true, workspaceId: ws.id });
-        await access(request.workspace.workspaceDirectory);
-        expect(await launchTask(input, f.paseo, f)).toEqual({
-          agentId: input.id,
+        expect(await retry).toMatchObject({
+          retryWithNewIdentity: true,
           workspaceId: ws.id,
+          error: "Provider unavailable",
         });
-        expect((await f.paseo.agents.list()).entries).toHaveLength(1);
+        expect(await ws.refresh()).toBeNull();
+        await expect(access(request.workspace.workspaceDirectory)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
       } else {
         expect(await retry).toEqual({ agentId: input.id, workspaceId: ws.id });
         expect(await ws.refresh()).not.toBeNull();

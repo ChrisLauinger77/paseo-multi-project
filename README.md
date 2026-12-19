@@ -67,9 +67,9 @@ The coordinator uses Paseo tools to prepare targets and start children; it does 
 
 A failed launch keeps the input and attachment references. For an uncertain outcome, select **Retry task** without changing the form. The plugin checks for the original coordinator before revalidating the request, even if the provider catalog is offline. If you reload or edit the task first, check Recent tasks for an existing coordinator before starting again.
 
-During slow startup the form keeps checking the same launch and opens the coordinator when it is ready. **Stop waiting** returns control to you. The provider can still finish in the background. Select **Check again** without editing the form to rejoin the launch. If a provider never finishes starting, you can leave the screen and check Recent tasks later.
+During slow startup the form keeps checking the same launch and opens the coordinator when it is ready. **Stop waiting** returns control to you. The provider can still finish in the background. You can edit your draft while you wait. **Check again** follows the original launch, even after edits. You can start the edited task once the original launch resolves. If a provider never finishes starting, you can leave the screen and check Recent tasks later.
 
-After cancellation or a confirmed failure before registration, the plugin tries to archive the empty No project workspace. Files and agents, including archived agents, prevent removal. If startup began but the result is uncertain, the plugin keeps the workspace for a retry. If several workspaces match, it leaves all of them in place and shows a warning. Check Recent tasks and the workspace contents before removing any leftover workspace through Paseo.
+After cancellation or a confirmed failure before registration, the plugin tries to archive the empty No project workspace. Files and agents, including archived agents, prevent removal. If Paseo cannot confirm delivery, the plugin keeps the workspace, shows the error and reuses the same launch on an unchanged retry. If several workspaces match, it leaves all of them in place and shows a warning. Check Recent tasks and the workspace contents before removing any leftover workspace through Paseo.
 
 ## Existing fork users
 

@@ -45,8 +45,9 @@ export function createTaskForm() {
     for (const listener of listeners) listener();
   }
   function edit(patch: Partial<TaskFormState>) {
-    if (!state.pending)
-      publish({ ...patch, background: false, canRetry: false, error: null, result: null });
+    if (state.pending) return;
+    if (state.background) publish(patch);
+    else publish({ ...patch, canRetry: false, error: null, result: null });
   }
   return {
     getState: () => state,
@@ -81,57 +82,67 @@ export function createTaskForm() {
           : [...state.projects, project],
       });
     },
+    dispose() {
+      // Unmount can also happen before the first wait response.
+      submission++;
+    },
     stopWaiting() {
-      if (!state.pending) return;
+      if (!state.waiting) return;
       submission++;
       publish({ pending: false, waiting: false, background: true, canRetry: true });
     },
     async submit(client: {
       prepare(): Promise<{ id: string }>;
-      launch(input: TaskLaunch, keepWaiting: () => boolean): Promise<TaskLaunchResult>;
+      launch(
+        input: TaskLaunch,
+        keepWaiting: (waiting?: boolean) => boolean,
+      ): Promise<TaskLaunchResult>;
     }) {
-      if (
-        state.pending ||
-        state.attachmentPending ||
-        state.attachmentError ||
-        !state.task.trim() ||
-        !state.projects.length ||
-        !state.config
-      )
-        return null;
+      if (state.pending) return null;
+      // Edits made while detached are a draft. Check again always follows
+      // the original request until its outcome is known.
+      const draft = state.background && attempt ? attempt.request : state;
+      if (draft === state && (state.attachmentPending || state.attachmentError)) return null;
+      if (!draft.task.trim() || !draft.projects.length || !draft.config) return null;
       const input = {
-        task: state.task,
-        attachments: state.attachments,
-        projects: state.projects,
-        isolation: state.isolation,
-        config: state.config,
+        task: draft.task,
+        attachments: draft.attachments,
+        projects: draft.projects,
+        isolation: draft.isolation,
+        config: draft.config,
       };
       const fingerprint = JSON.stringify(input);
       const current = ++submission;
-      publish({ pending: true, background: false, canRetry: false, error: null, result: null });
+      publish({ pending: true, canRetry: false, error: null, result: null });
       try {
         if (attempt?.fingerprint !== fingerprint) {
           const { id } = await client.prepare();
           if (current !== submission) return null;
           attempt = { fingerprint, request: { ...input, id } };
         }
-        const result = await client.launch(attempt.request, () => {
+        const result = await client.launch(attempt.request, (waiting = true) => {
           if (current !== submission) return false;
-          if (!state.waiting) publish({ waiting: true });
+          if (waiting !== state.waiting) publish({ waiting });
           return true;
         });
         if (current !== submission) return null;
         if ("pending" in result) {
-          publish({ pending: false, waiting: false, background: true, canRetry: true });
+          publish({
+            pending: false,
+            waiting: false,
+            background: true,
+            canRetry: true,
+            error: result.error ?? null,
+          });
           return null;
         }
         if ("retryWithNewIdentity" in result) {
           attempt = undefined;
-          publish({ pending: false, waiting: false, error: result.error });
+          publish({ pending: false, waiting: false, background: false, error: result.error });
           return null;
         }
         attempt = undefined;
-        publish({ pending: false, waiting: false, result });
+        publish({ pending: false, waiting: false, background: false, result });
         return result;
       } catch (error) {
         if (current !== submission) return null;

@@ -85,10 +85,16 @@ async function cancelLaunch(
     throw error;
   }
   const message = error instanceof Error ? error.message : String(error);
-  if (status === "pending") return { pending: true, workspaceId: workspace?.id ?? null };
+  if (status === "pending")
+    return { pending: true, workspaceId: workspace?.id ?? null, error: message };
   const existing = await findCoordinator(input, paseo);
   if (existing) return existing;
   if (status === "registered") throw error;
+  if (status === "retained")
+    throw new Error(
+      message +
+        " Paseo did not confirm delivery. The workspace was kept. Retry uses the same launch.",
+    );
   if (status === "gone")
     return { retryWithNewIdentity: true, workspaceId: workspace?.id ?? null, error: message };
   if (!workspace) throw error;
@@ -140,7 +146,7 @@ export async function launchTask(
   raw: TaskLaunch,
   paseo: TaskApi,
   api: LaunchApi,
-  keepWaiting?: () => boolean,
+  keepWaiting?: (waiting?: boolean) => boolean,
 ): Promise<TaskLaunchResult> {
   const input = launchSchema.parse(raw);
   const existing = await findCoordinator(input, paseo);
@@ -179,11 +185,20 @@ export async function launchTask(
     // Only observe the original operation. A reload can lose its in-memory
     // state, so recover a registered agent before offering a manual retry.
     const next = await api.wait(input);
+    // A detached caller must not perform cancellation or cleanup. Only the
+    // current submission can leave the waiting UI and handle a final result.
+    if (!keepWaiting(Boolean(next && "pending" in next))) return result;
     if (!next) return (await findCoordinator(input, paseo)) ?? result;
     result = next;
   }
   if ("error" in result)
-    return cancelLaunch(paseo, api.cancel, input, new Error(result.error), snapshot);
+    return cancelLaunch(
+      paseo,
+      api.cancel,
+      input,
+      new Error(result.error),
+      snapshot ?? snapshots.get(raw),
+    );
   return result;
 }
 

@@ -996,6 +996,9 @@ test("slow provider startup can be left in the background and rejoined without a
     await stop.click();
     await expect(launch).toHaveText("Check again");
     await expect(page.getByTestId("multi-project-prompt")).toBeEditable();
+    await page.getByTestId("multi-project-prompt").fill("A different draft");
+    await expect(page.getByText(/Startup may still finish/)).toBeVisible();
+    await expect(launch).toHaveText("Check again");
     await launch.click();
     await expect(stop).toBeVisible();
     // Keep the real provider blocked past the original 15 second cutoff.

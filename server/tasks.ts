@@ -28,9 +28,20 @@ import { readFeatures } from "./catalog";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Workspace = Awaited<ReturnType<Paseo["workspaces"]["list"]>>["entries"][number];
-// A missing agent alone cannot prove that a provider which passed the
-// creation hook has finished. Only a definite failure retracts this receipt.
-const REGISTRATION_METADATA = "multi-project.registration-started";
+const LEGACY_REGISTRATION = "multi-project.registration-started";
+const HOST_DIRECTORY = "multi-project.directory";
+const IN_TRANSIT = "multi-project.awaiting-hook";
+
+// The server SDK's workspace list omits managed directories. Capture the
+// daemon's descriptor while the directory is created, before any agent RPC.
+export async function recordLaunchDirectory(
+  { workspace }: PluginHookPayload<"workspace.create.after">,
+  { paseo }: PluginHookContext,
+) {
+  if (workspace.projectId !== null || !workspace.metadata[RUN_METADATA]) return;
+  await paseo.workspaces.ref(workspace.id).setMetadata({ [HOST_DIRECTORY]: workspace.cwd });
+}
+
 const claim = z.object({ runId: z.uuid(), directory: z.string() });
 
 // The host has resolved the actual workspace, and this hook runs inside
@@ -50,17 +61,11 @@ export async function verifyCoordinatorDirectory(
     id: request.workspaceId,
     workspaceDirectory: directory,
   } as Workspace);
-  await workspace.setMetadata({});
+  // The merged response both acknowledges delivery and observes cancellation.
+  // Never publish a durable "running" bit, even on a rejected request.
+  await workspace.setMetadata({ [IN_TRANSIT]: null, [LEGACY_REGISTRATION]: null });
   const current = workspace.current()?.metadata;
   if (current?.[RUN_METADATA] !== runId || current[CANCELLED_METADATA])
-    throw new Error("This launch was cancelled or the workspace changed.");
-  await workspace.setMetadata({ [REGISTRATION_METADATA]: true });
-  const admitted = workspace.current()?.metadata;
-  if (
-    admitted?.[RUN_METADATA] !== runId ||
-    admitted[CANCELLED_METADATA] ||
-    admitted[REGISTRATION_METADATA] !== true
-  )
     throw new Error("This launch was cancelled or the workspace changed.");
   delete metadata[LAUNCH_METADATA];
   return { ...request, metadata };
@@ -143,13 +148,20 @@ export async function createCoordinator(
   paseo: PluginHandlerContext["paseo"],
   store: AttachmentStore,
   lifetime?: AbortSignal,
+  submitted?: (request: Promise<unknown>) => void,
 ): Promise<CoordinatorResult> {
   const workspace = await coordinatorWorkspace(snapshot, task.id, paseo);
-  if (workspace.current()?.metadata?.[CANCELLED_METADATA])
+  const initial = workspace.current()?.metadata;
+  if (initial?.[CANCELLED_METADATA])
     return {
       workspaceId: workspace.id,
       cancelled: true,
       error: "This launch was cancelled. Start the task again.",
+    };
+  if (initial?.[HOST_DIRECTORY] !== snapshot.workspaceDirectory)
+    return {
+      workspaceId: workspace.id,
+      error: "Coordinator directory does not match the host workspace.",
     };
   const title = deriveTitle(task.task);
   let checked;
@@ -171,14 +183,33 @@ export async function createCoordinator(
     ...input.config,
     provider: `${input.config.provider}/${input.config.model}`,
   };
-  let failedBeforeRegistration = false;
-
-  try {
-    // No await between this check and submitting to Paseo. An unloaded
-    // instance no longer has the hook that verifies the directory.
+  // The host can close its hooks before plugin cleanup runs. Check placement
+  // and cancellation again at submission, and protect the directory until the
+  // daemon acknowledges delivery inside its per-agent lifecycle queue.
+  await workspace.setMetadata({ [IN_TRANSIT]: true });
+  const current = workspace.current()?.metadata;
+  if (
+    lifetime?.aborted ||
+    current?.[RUN_METADATA] !== task.id ||
+    current[CANCELLED_METADATA] ||
+    current[HOST_DIRECTORY] !== snapshot.workspaceDirectory
+  ) {
+    if (!initial[IN_TRANSIT]) await workspace.setMetadata({ [IN_TRANSIT]: null });
     lifetime?.throwIfAborted();
-    const coordinator = await workspace.agents.create({
+    return {
+      workspaceId: workspace.id,
+      error:
+        current?.[HOST_DIRECTORY] !== snapshot.workspaceDirectory
+          ? "Coordinator directory does not match the host workspace."
+          : "This launch was cancelled or the workspace changed.",
+    };
+  }
+  let receivedFailure = false;
+  let failedBeforeRegistration = false;
+  try {
+    const creation = workspace.agents.create({
       onEvent: (snapshot) => {
+        receivedFailure = snapshot.phase === "failed";
         failedBeforeRegistration =
           snapshot.phase === "failed" &&
           snapshot.outcomeUnknown === false &&
@@ -205,9 +236,16 @@ export async function createCoordinator(
         attachments,
       }),
     });
+    submitted?.(creation);
+    const coordinator = await creation;
     return { agentId: coordinator.id, workspaceId: workspace.id };
   } catch (error) {
-    if (!failedBeforeRegistration) throw error;
+    if (!failedBeforeRegistration) {
+      // A failure event confirms delivery even if it cannot tell us whether
+      // the agent registered. A broken connection alone proves neither.
+      if (receivedFailure) await workspace.setMetadata({ [IN_TRANSIT]: null }).catch(() => {});
+      throw error;
+    }
     // The app confirms cancellation independently before cleanup. Preserve
     // the provider error even when this first write loses its reply.
     const failure = {
@@ -215,11 +253,11 @@ export async function createCoordinator(
       workspaceId: workspace.id,
     };
     try {
-      await workspace.setMetadata({ [CANCELLED_METADATA]: true, [REGISTRATION_METADATA]: null });
+      await workspace.setMetadata({ [CANCELLED_METADATA]: true, [IN_TRANSIT]: null });
       return { ...failure, cancelled: true };
     } catch {
       // Preserve the known outcome even if recording cancellation failed.
-      await workspace.setMetadata({ [REGISTRATION_METADATA]: null }).catch(() => {});
+      await workspace.setMetadata({ [IN_TRANSIT]: null }).catch(() => {});
       return failure;
     }
   }
@@ -256,7 +294,7 @@ async function cancelCoordinator(
   if (snapshot) {
     try {
       workspace = await coordinatorWorkspace(snapshot, runId, paseo);
-      await workspace.setMetadata({ [CANCELLED_METADATA]: true });
+      await workspace.setMetadata({ [CANCELLED_METADATA]: true, [LEGACY_REGISTRATION]: null });
       const metadata = workspace.current()?.metadata;
       if (metadata?.[RUN_METADATA] !== runId || metadata[CANCELLED_METADATA] !== true)
         throw new Error("Launch cancellation was not confirmed.");
@@ -273,20 +311,28 @@ async function cancelCoordinator(
   } catch (error) {
     if (!missing(error, "Agent", runId)) throw error;
     if (!workspace) return "gone";
-    if (workspace.current()?.metadata?.[REGISTRATION_METADATA]) {
-      // The hook ran, but we have no definite failure. A host may report a
-      // miss before registration completes. Keep the same ID and directory.
+    // A request could still be between the server and the hook, or the
+    // hook may have been closed by the host. Never archive in that case.
+    if (workspace.current()?.metadata?.[IN_TRANSIT]) {
+      // The hook can acknowledge (and reject) the request while the agent
+      // check waits. Re-read before deciding to leave the workspace alone.
       await workspace.setMetadata({});
-      if (workspace.current()?.metadata?.[REGISTRATION_METADATA]) {
+      if (workspace.current()?.metadata?.[IN_TRANSIT]) {
         await workspace.setMetadata({ [CANCELLED_METADATA]: null });
-        return "pending";
+        return "retained";
       }
     }
-    return "cancelled";
+    // Independently confirm absence. On this host a command listing for an
+    // absent agent waits for registration before reporting a missing session.
+    // Never invoke a command or supply a draft configuration.
+    const session = await paseo.agents.ref(runId).commands();
+    if (!session.error || !missing(new Error(session.error), "Agent", runId)) {
+      if (!(await paseo.agents.ref(runId).timeline.refetch({ limit: 1 })).agent) throw error;
+    } else return "cancelled";
   }
   if (workspace) {
     try {
-      await workspace.setMetadata({ [CANCELLED_METADATA]: null });
+      await workspace.setMetadata({ [CANCELLED_METADATA]: null, [IN_TRANSIT]: null });
     } catch {
       // The app retries this repair after verifying the registered agent.
       console.warn(`Could not clear cancellation for coordinator ${runId}.`);
@@ -339,10 +385,27 @@ type Operation =
 export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
   const active = new Map<string, Operation>();
   const lifetime = new AbortController();
+  const submitted = new Set<Promise<unknown>>();
+  const finished = new Map<
+    string,
+    { task: string; result: CoordinatorResult; expiry: ReturnType<typeof setTimeout> }
+  >();
+
+  function track(creation: Promise<unknown>) {
+    submitted.add(creation);
+    const settled = () => submitted.delete(creation);
+    creation.then(settled, settled);
+  }
 
   function wait(task: TaskLaunch) {
     const run = active.get(task.id);
-    if (run?.kind !== "create") return null;
+    if (run?.kind !== "create") {
+      const completed = finished.get(task.id);
+      if (!completed) return null;
+      if (completed.task !== JSON.stringify(task))
+        throw new Error("This launch identity is already in use.");
+      return completed.result;
+    }
     if (run.task !== JSON.stringify(task))
       throw new Error("This launch identity is already in use.");
     return run.call.wait();
@@ -360,13 +423,26 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
           throw new Error("Workspace does not match this launch.");
         return wait(task)!;
       }
-      const work = createCoordinator(request, paseo, store, lifetime.signal);
+      const { id } = task;
+      const fingerprint = JSON.stringify(task);
+      const work = createCoordinator(request, paseo, store, lifetime.signal, track).then(
+        (result) => {
+          if (!lifetime.signal.aborted) {
+            // A bounded delivery cache bridges gaps between wait calls. Its
+            // expiry has no role in determining whether cleanup is safe.
+            clearTimeout(finished.get(id)?.expiry);
+            const expiry = setTimeout(() => finished.delete(id), 120_000);
+            finished.set(id, { task: fingerprint, result, expiry });
+          }
+          return result;
+        },
+      );
       const call = sharedOperation<CoordinatorResult>(work, pending, waitMs, () =>
         active.delete(task.id),
       );
       active.set(task.id, {
         kind: "create",
-        task: JSON.stringify(task),
+        task: fingerprint,
         workspaceId: workspace.id,
         call,
       });
@@ -386,10 +462,13 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
       active.set(runId, { kind: "cancel", workspaceId: workspace?.id, call });
       return call.wait();
     },
-    dispose() {
+    async dispose() {
       lifetime.abort();
       for (const run of active.values()) run.call.dispose();
       active.clear();
+      for (const { expiry } of finished.values()) clearTimeout(expiry);
+      finished.clear();
+      await Promise.allSettled(submitted);
     },
   };
 }
