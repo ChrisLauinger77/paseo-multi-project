@@ -6,7 +6,7 @@ import { Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
 import { launchTask, listTasks } from "./tasks";
-import { catalogRpc, validateLaunchRpc, prepareRpc } from "../shared/contracts";
+import { coordinatorRpc, catalogRpc, validateLaunchRpc, prepareRpc } from "../shared/contracts";
 import {
   catalogOptionError,
   initialAgentConfig,
@@ -25,6 +25,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
   const defaults = useSettings(agentDefaults);
   const readCatalog = useRpc(catalogRpc),
+    create = useRpc(coordinatorRpc),
     validate = useRpc(validateLaunchRpc),
     prepare = useRpc(prepareRpc);
   const queryClient = useQueryClient();
@@ -117,12 +118,14 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
     !state.attachmentPending &&
     !state.attachmentError &&
     Boolean(state.task.trim() && state.projects.length && state.config) &&
-    !missing &&
-    !catalogIssue &&
-    !unavailable &&
-    features.isSuccess &&
-    !features.isPlaceholderData &&
-    catalog.isSuccess;
+    // Recovery by run ID stays available if the provider catalog changes.
+    (state.canRetry ||
+      (!missing &&
+        !catalogIssue &&
+        !unavailable &&
+        features.isSuccess &&
+        !features.isPlaceholderData &&
+        catalog.isSuccess));
   const styles = useMemo(
     () => ({
       page: { flex: 1, backgroundColor: theme.colors.surface0 },
@@ -187,7 +190,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   async function submit() {
     const result = await form.submit({
       prepare: () => prepare({}),
-      launch: (input) => launchTask(input, paseo, validate),
+      launch: (input) => launchTask(input, paseo, validate, create),
     });
     if (result) {
       void tasks.refetch();
@@ -335,7 +338,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
         style={[styles.button, !canSubmit && styles.disabled]}
       >
         <Text style={styles.buttonText}>
-          {state.pending ? "Starting coordinator…" : "Start task"}
+          {state.pending ? "Starting coordinator…" : state.canRetry ? "Retry task" : "Start task"}
         </Text>
       </Pressable>
       {state.result ? (

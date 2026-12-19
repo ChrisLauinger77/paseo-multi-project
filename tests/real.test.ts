@@ -11,7 +11,7 @@ import { createPaseoApi } from "@getpaseo/client";
 import { createTestPaseoDaemon } from "../node_modules/@getpaseo/server/dist/server/server/test-utils/paseo-daemon.js";
 import { CodexAppServerAgentClient } from "../node_modules/@getpaseo/server/dist/server/server/agent/providers/codex-app-server-agent.js";
 import { DaemonClient } from "../node_modules/@getpaseo/server/dist/server/server/test-utils/daemon-client.js";
-import { validateLaunchRpc, type TaskLaunch } from "../shared/contracts";
+import { coordinatorRpc, validateLaunchRpc, type TaskLaunch } from "../shared/contracts";
 import { PASEO_VERSION } from "./fixture";
 
 test("real Codex coordinates two temporary projects on stock Paseo", async () => {
@@ -130,10 +130,17 @@ test("real Codex coordinates two temporary projects on stock Paseo", async () =>
           .catch(reject);
       });
     });
-    const launching = launchTask(input, paseo, async (request) =>
-      validateLaunchRpc.output.parse(
-        await driver.invokePluginRpc("paseo-multi-project", validateLaunchRpc.name, request),
-      ),
+    const launching = launchTask(
+      input,
+      paseo,
+      async (request) =>
+        validateLaunchRpc.output.parse(
+          await driver.invokePluginRpc("paseo-multi-project", validateLaunchRpc.name, request),
+        ),
+      async (request) =>
+        coordinatorRpc.output.parse(
+          await driver.invokePluginRpc("paseo-multi-project", coordinatorRpc.name, request),
+        ),
     ).then((launched) => {
       if ("retryWithNewIdentity" in launched) throw new Error(launched.error);
       console.info(`Real provider smoke: coordinator ${launched.agentId}`);

@@ -72,8 +72,8 @@ export function ArchiveTask({
               : "Archive this coordinator?"}
           </Text>
           <SettingsSwitch
-            label="Archive empty Local workspaces"
-            hint="Keep No project workspaces, managed worktrees and any Local workspace still in use."
+            label="Archive empty task workspaces"
+            hint="Include the empty No project workspace and unused Local workspaces. Keep managed worktrees."
             value={archiveEmptyWorkspaces}
             onValueChange={setArchiveEmptyWorkspaces}
             disabled={pending}

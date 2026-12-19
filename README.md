@@ -61,13 +61,13 @@ The coordinator receives every attachment, with PNG/JPEG/GIF/WebP also sent as i
 
 Select **Archive…** on a card under Recent tasks to archive its coordinator. Choose **Archive task and workers** to include project workers and their subagents, or **Keep workers** to detach the workers and leave them as independent agents. **Cancel** changes nothing. Archiving stops running agents and keeps their conversations in Paseo history; project files and worktrees are kept. A failure stays visible in the dialog so you can retry.
 
-Optionally enable **Archive empty Local workspaces** in that dialog to also remove the task's empty Local workspace entries from the active workspace list. It is off by default. Cleanup runs after agent archival and skips workspaces with active agents, terminals, services or setup, including workers you chose to keep. Cleanup keeps No project workspaces, managed worktrees, project files and any workspace with uncertain checkout ownership. Only workspaces used by the archived task are considered. If cleanup fails, the task remains archived and the plugin shows a separate message; use Paseo's workspace menu to retry cleanup.
-
-Use the plugin’s Archive dialog to choose what happens to workers. To archive the coordinator’s workspace itself, use Paseo’s workspace menu.
+**Archive empty task workspaces** is off by default. Enable it to archive the coordinator’s own empty No project workspace and unused Local workspace entries after agent archival. Paseo can remove the empty coordinator directory. Cleanup skips No project directories with files, unrelated workspaces, managed worktrees and workspaces with active agents, terminals, services or setup. Project files are preserved. Cleanup failures appear separately from task archival. Use Paseo’s workspace menu to retry cleanup.
 
 The coordinator uses Paseo tools to prepare targets and start children; it does not change repositories itself. Worktree failures stay failures. Permission requests remain pending user actions in Paseo; the plugin never grants them. The coordinator's final answer is the consolidated result in its ordinary chat.
 
-A failed launch keeps the input and attachment references. If the daemon confirms that coordinator creation failed before registering an agent, the next submit gets fresh creation identities. The empty No project workspace can remain in the sidebar. For an uncertain outcome, retry the unchanged form to reuse the original workspace and agent creation identities. If you reload first, check Recent tasks for an existing coordinator before starting again.
+A failed launch keeps the input and attachment references. For an uncertain outcome, select **Retry task** without changing the form. The plugin checks for the original coordinator before revalidating the request, even if the provider catalog is offline. If you reload or edit the task first, check Recent tasks for an existing coordinator before starting again.
+
+If the final checks fail or Paseo confirms that creation failed before registering the coordinator, the plugin tries to archive that attempt’s empty No project workspace. It keeps the workspace if it contains any files or agents, including archived agents. The next submit gets a new identity.
 
 ## Existing fork users
 
@@ -79,7 +79,7 @@ Do not delete agents, workspaces or the fork branches as part of initial testing
 
 The plugin reads the current host's registered projects, provider catalog/configuration, and agent records. It stores task identity and selected input as labels on the coordinator; Paseo stores prompts and agent history normally. Project names/paths, the task, attachments and worker results are sent to the configured agent providers as part of normal operation. There is no separate hosted plugin service, telemetry or additional API key.
 
-At launch, the daemon returns verified attachment paths and supported image data to the requesting app for submission to the coordinator. Attachment copies and integrity metadata are saved on the daemon host under `~/.paseo-multi-project/attachments`. The plugin does not write them into selected repositories or modify original files. Copies are never pruned automatically: removed drafts and failed launches still leave copies, as do task archival and plugin removal. Delete a copy only when no task or retry needs it. Deleting a copy that a coordinator references, including an archived coordinator, makes that task's attachment tool and launch retries fail. Task labels store references and file metadata, not file bytes. Set `PASEO_MULTI_PROJECT_DATA_DIR` in the daemon environment to choose another attachment directory; tests always use a temporary directory.
+The server verifies attachments again immediately before creating the coordinator and submits supported images directly to Paseo on the host. Attachment copies and integrity metadata are saved on the daemon host under `~/.paseo-multi-project/attachments`. The plugin does not write them into selected repositories or modify original files. Copies are never pruned automatically: removed drafts and failed launches still leave copies, as do task archival and plugin removal. Delete a copy only when no task or retry needs it. Deleting a copy that a coordinator references, including an archived coordinator, prevents the attachment tool from reading it. A launch that still needs to create a coordinator will also fail. Task labels store references and file metadata, not file bytes. Set `PASEO_MULTI_PROJECT_DATA_DIR` in the daemon environment to choose another attachment directory; tests always use a temporary directory.
 
 This version uses a plugin-owned screen/sidebar entry rather than modifying the built-in New Workspace form or workspace grouping. Interface text is currently English.
 
@@ -90,8 +90,8 @@ Start with [AGENTS.md](AGENTS.md) for contributor instructions and [architecture
 | Location                              | Responsibility                                                                                     |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `index.client.tsx`, `index.server.ts` | Register client contributions, RPC handlers and the session-open hook                              |
-| `client/`                             | Task form, project/settings controls, coordinator creation, task list and archival                 |
-| `server/`                             | Launch validation, attachment storage and agent tools                                              |
+| `client/`                             | Task form, project/settings controls, workspace creation, retry recovery, task list and archival   |
+| `server/`                             | Launch validation, coordinator creation, attachment storage and agent tools                        |
 | `shared/`                             | RPC schemas, labels, limits and orchestration prompt                                               |
 | `tests/`                              | Isolated stock-daemon fixture, compatibility tests, browser tests and optional real-provider smoke |
 

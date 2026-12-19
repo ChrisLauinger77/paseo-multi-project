@@ -6,11 +6,12 @@ import {
   catalogRpc,
   prepareRpc,
   validateLaunchRpc,
+  coordinatorRpc,
   featuresRpc,
 } from "./shared/contracts";
 import { AttachmentStore } from "./server/attachments";
 import { sessionOpenHook } from "./server/session-hook";
-import { validateLaunch } from "./server/tasks";
+import { validateLaunch, createCoordinator } from "./server/tasks";
 import { readCatalog, readFeatures } from "./server/catalog";
 import { agentDefaults } from "./shared/agent-defaults";
 
@@ -23,5 +24,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(catalogRpc, (_input, { paseo }) => readCatalog(paseo));
   server.handle(featuresRpc, (input, { paseo }) => readFeatures(input, paseo));
   server.handle(validateLaunchRpc, (input, { paseo }) => validateLaunch(input, paseo, attachments));
+  server.handle(coordinatorRpc, (input, { paseo }) => createCoordinator(input, paseo, attachments));
   return server.addHook("agent.open.before", sessionOpenHook(attachments));
 }

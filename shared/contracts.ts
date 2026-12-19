@@ -115,15 +115,38 @@ export const catalogRpc = defineRpc({
 export const validateLaunchRpc = defineRpc({
   name: "tasks.validate",
   input: launchSchema,
-  output: z.object({
-    attachments: z.array(attachmentSchema.extend({ path: z.string() })),
-    images: z.array(z.object({ data: z.string(), mimeType: z.string() })),
-  }),
+  output: z.object({}),
 });
-export type LaunchFiles = z.infer<typeof validateLaunchRpc.output>;
-export type TaskLaunchResult =
-  | { agentId: string; workspaceId: string }
-  | { error: string; workspaceId: string; retryWithNewIdentity: true };
+export const RUN_METADATA = "multi-project.run";
+// Carry the app's newly created directory descriptor to workspaces.ref() on
+// the server. Strip optional runtime details and reject other workspace kinds.
+export const coordinatorWorkspaceSchema = z.object({
+  id: z.string().min(1),
+  workspaceDirectory: z.string().min(1),
+  workspaceKind: z.literal("directory"),
+  projectId: z.null(),
+  projectDisplayName: z.null(),
+  projectRootPath: z.null(),
+  projectKind: z.null(),
+  archivingAt: z.null(),
+  name: z.string(),
+  title: z.string(),
+  metadata: z.object({ [RUN_METADATA]: z.uuid() }),
+  status: z.enum(["running", "needs_input", "attention", "failed", "waiting", "done"]),
+  statusEnteredAt: z.string().nullable(),
+  activityAt: z.string().nullable(),
+  scripts: z.array(z.never()),
+});
+export const coordinatorRpc = defineRpc({
+  name: "tasks.coordinator",
+  input: z.object({ task: launchSchema, workspace: coordinatorWorkspaceSchema }),
+  output: z.union([
+    z.object({ agentId: z.string(), workspaceId: z.string() }),
+    z.object({ error: z.string(), workspaceId: z.string(), retryWithNewIdentity: z.literal(true) }),
+  ]),
+});
+export type CoordinatorRequest = z.infer<typeof coordinatorRpc.input>;
+export type TaskLaunchResult = z.infer<typeof coordinatorRpc.output>;
 export const featuresRpc = defineRpc({
   name: "features.read",
   input: z.object({ config: agentConfigSchema, cwd: z.string().optional() }),

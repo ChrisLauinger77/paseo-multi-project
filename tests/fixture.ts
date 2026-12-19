@@ -18,7 +18,14 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { validateLaunchRpc, TASK_LABEL, PLUGIN_LABEL, type TaskLaunch } from "../shared/contracts";
+import {
+  coordinatorRpc,
+  type CoordinatorRequest,
+  validateLaunchRpc,
+  TASK_LABEL,
+  PLUGIN_LABEL,
+  type TaskLaunch,
+} from "../shared/contracts";
 // The stock test host version follows the package pin, so dependency updates need no test edits.
 export const PASEO_VERSION: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -224,8 +231,10 @@ export async function fixture(
       driver!.invokePluginRpc("paseo-multi-project", method, input);
     const validate = async (input: TaskLaunch) =>
       validateLaunchRpc.output.parse(await rpc(validateLaunchRpc.name, input));
+    const create = async (input: CoordinatorRequest) =>
+      coordinatorRpc.output.parse(await rpc(coordinatorRpc.name, input));
     async function launch(input: TaskLaunch = request) {
-      const result = await launchTask(input, paseo, validate);
+      const result = await launchTask(input, paseo, validate, create);
       if ("retryWithNewIdentity" in result) throw new Error(result.error);
       return result;
     }
@@ -268,6 +277,7 @@ export async function fixture(
       request,
       launch,
       validate,
+      create,
       rpc,
       tools,
       launches,

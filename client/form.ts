@@ -14,6 +14,7 @@ export interface TaskFormState {
   isolation: "local" | "worktree";
   config: TaskAgentConfig | null;
   pending: boolean;
+  canRetry: boolean;
   error: string | null;
   result: { agentId: string; workspaceId: string } | null;
 }
@@ -27,6 +28,7 @@ export function createTaskForm() {
     isolation: "local",
     config: null,
     pending: false,
+    canRetry: false,
     error: null,
     result: null,
   };
@@ -38,7 +40,7 @@ export function createTaskForm() {
     for (const listener of listeners) listener();
   }
   function edit(patch: Partial<TaskFormState>) {
-    if (!state.pending) publish({ ...patch, error: null, result: null });
+    if (!state.pending) publish({ ...patch, canRetry: false, error: null, result: null });
   }
   return {
     getState: () => state,
@@ -94,7 +96,7 @@ export function createTaskForm() {
         config: state.config,
       };
       const fingerprint = JSON.stringify(input);
-      publish({ pending: true, error: null });
+      publish({ pending: true, canRetry: false, error: null });
       try {
         if (attempt?.fingerprint !== fingerprint) {
           const { id } = await client.prepare();
@@ -110,7 +112,11 @@ export function createTaskForm() {
         publish({ pending: false, result });
         return result;
       } catch (error) {
-        publish({ pending: false, error: error instanceof Error ? error.message : String(error) });
+        publish({
+          pending: false,
+          canRetry: attempt?.fingerprint === fingerprint,
+          error: error instanceof Error ? error.message : String(error),
+        });
         return null;
       }
     },

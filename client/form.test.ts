@@ -50,6 +50,7 @@ it("retains inputs and the same request identity after a lost response", async (
   };
   expect(await f.submit(client)).toBeNull();
   expect(f.getState().error).toBe("Disconnected after creation");
+  expect(f.getState().canRetry).toBe(true);
   expect(f.getState().task).toBe("Update tests");
   expect(await f.submit(client)).toEqual({ agentId: "coordinator", workspaceId: "workspace" });
   expect(requests[0]).toBe(requests[1]);
@@ -106,6 +107,7 @@ it("drops the retry identity only when the server confirms a definite creation f
   };
   expect(await f.submit(client)).toBeNull();
   expect(f.getState().error).toBe("Provider startup failed");
+  expect(f.getState().canRetry).toBe(false);
   expect(await f.submit(client)).toEqual({ agentId: "coordinator", workspaceId: "new" });
   expect(ids).toEqual(["launch-1", "launch-2"]);
 });

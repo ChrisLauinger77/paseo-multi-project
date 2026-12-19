@@ -1,4 +1,4 @@
-import type { PluginPaseoApi } from "@getpaseo/plugin/client";
+import { listTaskAgents, type TaskApi, type PaseoAgent } from "./agents";
 import {
   TASK_LABEL,
   PLUGIN_LABEL,
@@ -6,12 +6,12 @@ import {
   launchSchema,
   type TaskLaunch,
   type TaskLaunchResult,
-  type LaunchFiles,
+  RUN_METADATA,
+  coordinatorWorkspaceSchema,
+  type CoordinatorRequest,
 } from "../shared/contracts";
-import { buildOrchestrationPrompt } from "../shared/prompt";
+import { archiveEmptyWorkspaces } from "./workspace-cleanup";
 
-export type TaskApi = Pick<PluginPaseoApi, "workspaces" | "agents">;
-type PaseoAgent = Awaited<ReturnType<TaskApi["agents"]["list"]>>["entries"][number]["agent"];
 export type TaskSummary = Awaited<ReturnType<typeof listTasks>>["tasks"][number];
 
 function deriveTitle(task: string) {
@@ -23,60 +23,44 @@ function deriveTitle(task: string) {
 export async function launchTask(
   raw: TaskLaunch,
   paseo: TaskApi,
-  validate: (input: TaskLaunch) => Promise<LaunchFiles>,
+  validate: (input: TaskLaunch) => Promise<unknown>,
+  create: (input: CoordinatorRequest) => Promise<TaskLaunchResult>,
 ): Promise<TaskLaunchResult> {
   const input = launchSchema.parse(raw);
-  const { attachments, images } = await validate(input);
-  const agentConfig = {
-    ...input.config,
-    provider: `${input.config.provider}/${input.config.model}`,
-  };
-  // Both operations use daemon-owned idempotency; a lost RPC response can be retried unchanged.
-  const title = deriveTitle(input.task);
+  // The run UUID is also the coordinator ID. Recover a lost reply before
+  // consulting the provider catalog or checking attachments again.
+  const existing = (await paseo.agents.ref(input.id).refresh())?.agent;
+  if (existing) {
+    if (
+      !existing.workspaceId ||
+      existing.labels[TASK_LABEL] !== "true" ||
+      existing.labels[PLUGIN_LABEL] !== "true" ||
+      existing.labels[INPUT_LABEL] !== JSON.stringify(input)
+    )
+      throw new Error("This launch identity is already in use.");
+    return { agentId: existing.id, workspaceId: existing.workspaceId };
+  }
+  await validate(input);
   const workspace = await paseo.workspaces.create({
     source: { kind: "managed_directory" },
-    title,
+    title: deriveTitle(input.task),
+    metadata: { [RUN_METADATA]: input.id },
     idempotencyKey: `multi-project:${input.id}:context`,
   });
-  let failedBeforeRegistration = false;
-  try {
-    const coordinator = await workspace.agents.create({
-      onEvent: (snapshot) => {
-        failedBeforeRegistration =
-          snapshot.phase === "failed" &&
-          snapshot.outcomeUnknown === false &&
-          snapshot.failedStage === "agent" &&
-          !snapshot.agent;
-      },
-      config: agentConfig,
-      title,
-      attachments: attachments.map((file) => ({ type: "uploaded_file" as const, ...file })),
-      images,
-      idempotencyKey: `multi-project:${input.id}:coordinator`,
-      labels: {
-        [TASK_LABEL]: "true",
-        [PLUGIN_LABEL]: "true",
-        [INPUT_LABEL]: JSON.stringify(input),
-      },
-      prompt: buildOrchestrationPrompt({
-        task: input.task,
-        projects: input.projects,
-        isolation: input.isolation,
-        agent: input.config,
-        attachments,
-      }),
-    });
-    return { agentId: coordinator.id, workspaceId: workspace.id };
-  } catch (error) {
-    // Missing progress, lost responses and partially created agents remain ambiguous.
-    if (!failedBeforeRegistration) throw error;
-    // Paseo owns this directory. Local workspace cleanup must never archive it.
-    return {
-      error: error instanceof Error ? error.message : String(error),
+  const result = await create({
+    task: input,
+    workspace: coordinatorWorkspaceSchema.parse(workspace.current()),
+  });
+  if ("retryWithNewIdentity" in result) {
+    const errors = await archiveEmptyWorkspaces(new Set([workspace.id]), paseo, {
       workspaceId: workspace.id,
-      retryWithNewIdentity: true as const,
-    };
+      runId: input.id,
+      failedLaunch: true,
+    });
+    if (errors.length)
+      return { ...result, error: result.error + " Workspace cleanup: " + errors.join("; ") };
   }
+  return result;
 }
 
 function summary(agent: PaseoAgent) {
@@ -88,24 +72,6 @@ function summary(agent: PaseoAgent) {
     workspaceId: agent.workspaceId ?? null,
   };
 }
-export async function listTaskAgents(
-  paseo: TaskApi,
-  filter?: { includeArchived?: boolean; includeInternal?: boolean },
-) {
-  const agents: PaseoAgent[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await paseo.agents.list({
-      includeBackground: true,
-      ...(filter ? { filter } : {}),
-      page: { limit: 200, ...(cursor ? { cursor } : {}) },
-    });
-    agents.push(...page.entries.map((e) => e.agent));
-    cursor = page.pageInfo.nextCursor ?? undefined;
-  } while (cursor);
-  return agents;
-}
-
 export async function listTasks(paseo: TaskApi) {
   const agents = await listTaskAgents(paseo);
   return {

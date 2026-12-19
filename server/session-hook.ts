@@ -62,9 +62,13 @@ export function sessionOpenHook(store: AttachmentStore) {
       let parent;
       try {
         const ref = paseo.agents.ref(parentId);
+        try {
+          parent = (await ref.refresh())?.agent;
+        } catch {
+          // Use the same fallback as an absent directory entry.
+        }
         // On 0.22.0 the server plugin's directory omits No project agents.
-        // The public timeline API also returns the parent snapshot.
-        parent = (await ref.refresh())?.agent ?? (await ref.timeline.refetch({ limit: 1 })).agent;
+        parent ??= (await ref.timeline.refetch({ limit: 1 })).agent;
       } catch {
         warn(request.agentId, "parent lookup failed");
         return;

@@ -89,6 +89,7 @@ for (const compact of [false, true]) {
       const settingsReads = new Set<string>();
       let browserRevision: string | undefined;
       let lostReply: string | undefined;
+      let lostCatalog: string | undefined;
       let beforeRemoval: (() => Promise<unknown>) | undefined;
       await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
         const server = route.connectToServer();
@@ -103,12 +104,14 @@ for (const compact of [false, true]) {
                 // Let a second client save after the removal has captured its revision.
                 await update();
               }
+              if (message.method === "catalog.read" && launchRequests.length === 1 && !lostCatalog)
+                lostCatalog = message.requestId;
               if (message.method === "tasks.validate") {
                 launchRequests.push(launchSchema.parse(message.input));
               }
+              if (message.method === "tasks.coordinator" && launchRequests.length === 1)
+                lostReply = message.requestId;
             }
-            if (message?.type === "agent.create.request" && launchRequests.length === 1)
-              lostReply = message.requestId;
           }
           server.send(data);
         });
@@ -118,16 +121,24 @@ for (const compact of [false, true]) {
             const message = findRpc(envelope);
             if (message?.type === "plugin.rpc.invoke.response") {
               const { requestId, output } = message.payload;
+              if (requestId === lostCatalog) {
+                Object.assign(message, {
+                  type: "rpc_error",
+                  payload: { requestId, error: "Provider catalog offline" },
+                });
+                route.send(JSON.stringify(envelope));
+                return;
+              }
               if (settingsReads.delete(requestId)) {
                 const read = settings.read.output.parse(output);
                 if (read.status === "ready") browserRevision = read.revision;
               }
             }
             if (
-              message?.type === "agent.create.response" &&
+              message?.type === "plugin.rpc.invoke.response" &&
               message.payload.requestId === lostReply
             ) {
-              expect(message.payload.agent).toBeTruthy();
+              expect(message.payload.output).toHaveProperty("agentId");
               Object.assign(message, {
                 type: "rpc_error",
                 payload: { requestId: lostReply, error: "Coordinator response lost" },
@@ -226,11 +237,14 @@ for (const compact of [false, true]) {
       await expect.poll(() => browserRevision).toBe(newerRevision);
       await expect(mode).toHaveValue("bypassPermissions");
       await expect(feature).not.toBeChecked();
+      await page.getByTestId("multi-project-refresh").click();
+      await expect(page.getByText("Provider catalog offline", { exact: true })).toBeVisible();
+      await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
       await launch.click();
-      await expect.poll(() => launchRequests.length).toBe(2);
       await expect(page).not.toHaveURL(taskUrl);
-      expect(launchRequests[1]).toEqual(launchRequests[0]);
-      expect(launchRequests[1]!.config).toEqual({
+      await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: true } });
+      expect(launchRequests).toHaveLength(1);
+      expect(launchRequests[0]!.config).toEqual({
         ...updated.codex,
         provider: "codex",
         featureValues: { test_feature: false },
@@ -900,9 +914,9 @@ for (const compact of [false, true]) {
         await cleanupError.getByRole("button", { name: "Dismiss" }).click();
       }
       await expect(cleanupError).toHaveCount(0);
-      expect(await f.paseo.workspaces.ref(coordinator.workspaceId!).refresh()).toMatchObject({
-        projectId: null,
-      });
+      const context = await f.paseo.workspaces.ref(coordinator.workspaceId!).refresh();
+      if (compact) expect(context).toMatchObject({ projectId: null });
+      else expect(context).toBeNull();
       for (const worker of workers) {
         const workspaceId = (await worker.refresh())!.agent.workspaceId!;
         const workspace = await f.paseo.workspaces.ref(workspaceId).refresh();
@@ -932,9 +946,7 @@ type BrowserRpc =
       includeBackground?: boolean;
     }
   | { type: "fetch_agents_response"; payload: { requestId: string } }
-  | { type: "agent.create.request"; requestId: string }
   | { type: "fetch_workspaces_request"; requestId: string; filter?: { query?: string } }
-  | { type: "agent.create.response"; payload: { requestId: string; agent: unknown } }
   | { type: "fetch_workspaces_response"; payload: { requestId: string } }
   | { type: "fetch_agent_request"; agentId: string }
   | { type: "agent_update" };
@@ -948,8 +960,6 @@ function findRpc(value: unknown): BrowserRpc | undefined {
       "plugin.rpc.invoke.response",
       "fetch_agents_request",
       "fetch_agents_response",
-      "agent.create.request",
-      "agent.create.response",
       "fetch_workspaces_request",
       "fetch_workspaces_response",
       "fetch_agent_request",

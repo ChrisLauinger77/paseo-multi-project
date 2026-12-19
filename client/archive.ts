@@ -1,5 +1,5 @@
 import { TASK_LABEL, type TaskArchive, type TaskArchiveResult } from "../shared/contracts";
-import { listTaskAgents, type TaskApi } from "./tasks";
+import { listTaskAgents, type TaskApi } from "./agents";
 import { archiveEmptyWorkspaces } from "./workspace-cleanup";
 
 export async function archiveTask(input: TaskArchive, paseo: TaskApi): Promise<TaskArchiveResult> {
@@ -83,6 +83,9 @@ export async function archiveTask(input: TaskArchive, paseo: TaskApi): Promise<T
   // separately so the client cannot mistake an archived task for a failed task archive.
   return {
     ...result,
-    workspaceCleanupErrors: await archiveEmptyWorkspaces(workspaceIds, paseo),
+    workspaceCleanupErrors: await archiveEmptyWorkspaces(workspaceIds, paseo, {
+      workspaceId: snapshot.workspaceId ?? null,
+      runId: snapshot.id,
+    }),
   };
 }

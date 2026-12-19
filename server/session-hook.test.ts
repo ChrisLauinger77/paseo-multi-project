@@ -94,7 +94,14 @@ it("ignores launch schema limits and unknown fields", async () => {
   );
   expect(result?.tools.map((tool) => tool.name)).toEqual([DISCOVERY_TOOL, ATTACHMENTS_TOOL]);
 });
-it("continues without tools when parent refresh throws", async () => {
+it("falls back to the timeline when parent refresh throws", async () => {
+  refresh.mockRejectedValueOnce(new Error("Missing parent"));
+  const result = await hook({ request: request({ "paseo.parent-agent-id": "parent" }) }, { paseo });
+  expect(refetch).toHaveBeenCalledWith({ limit: 1 });
+  expect(result?.tools.map((tool) => tool.name)).toEqual([ATTACHMENTS_TOOL]);
+});
+it("continues without tools when both parent lookups fail", async () => {
+  refetch.mockRejectedValueOnce(new Error("private timeline"));
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   refresh.mockRejectedValueOnce(new Error("private data"));
   expect(

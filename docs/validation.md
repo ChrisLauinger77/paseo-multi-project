@@ -1,10 +1,22 @@
 # Validation
 
-## No project coordinators on Paseo 0.22.0 — 2026-12-19
+## No project retry, attachment and cleanup checks — 2026-12-19
+
+The review revision uses the app SDK for workspace creation and the server SDK for coordinator creation. On stock Paseo 0.22.0, the server connection receives a null agent from a directory lookup for a No project parent. Unit tests cover both a null result and a rejected lookup, with a redacted warning if the timeline lookup also fails.
+
+The isolated daemon tests simulate a lost response after registration and then disable required tools. Validation fails for a new launch while an unchanged retry recovers the original coordinator. The browser tests also simulate an offline provider catalog. Changing an attachment between workspace creation and coordinator submission causes the server to reject the launch. The store has no automatic retention sweep, so the test modifies the file directly in the temporary store. Verification does not lock files against subsequent external edits.
+
+Cleanup tests cover confirmed startup failure, optional archival of the task’s own empty No project workspace, and preservation of files, active workspaces, unrelated No project directories and managed worktrees. Cleanup after successful task archival remains off by default.
+
+In a separate payload check, the test provider received eight padded PNG inputs totaling 20 MiB. After host import, the serialized `tasks.validate` request and response measured 1,432 and 2 bytes. The `tasks.coordinator` request and response measured 1,938 and 87 bytes. These measurements cover the plugin RPC arguments and results for that task, excluding transport framing, initial import and provider traffic.
+
+The separate Linux installation with Node 22.24.0 and Paseo 0.22.0 passed typecheck, lint, formatting, 31 unit tests and 26 compatibility tests (76.88 seconds combined), and all seven Chromium tests (48.5 seconds). The package dry run listed 39 files including `client/agents.ts`. The packed source loaded without development dependencies. Tests used deterministic providers. No paid provider, native device or live relay was used.
+
+## Initial No project implementation on Paseo 0.22.0 (4ec9064) — 2026-12-19
 
 This development revision requires Paseo 0.22.0 or newer for [No project workspaces](https://github.com/getpaseo/paseo/releases/tag/v0.22.0). Earlier entries below cover older plugin revisions. All four Paseo development packages are pinned to 0.22.0. A separate clean installation on Linux x86_64 used CI-pinned Node 22.24.0 and npm 10.9.9.
 
-The first integration run exposed a difference between the two stock SDK connections. The server plugin's workspace creation response reported `Projectless workspaces require a newer client`. The app connection supports these workspaces. The plugin now uses the app SDK for creation, listing and archive operations and keeps launch validation in a server RPC. The test driver advertises the same workspace capabilities as the app. No host files or packages were patched.
+The first integration run exposed a difference between the two stock SDK connections. The server plugin's workspace creation response reported `Projectless workspaces require a newer client`. The app connection supports these workspaces. The initial implementation used the app SDK for creation, listing and archive operations and kept launch validation in a server RPC. The test driver advertises the same workspace capabilities as the app. No host files or packages were patched.
 
 Typecheck, lint, formatting and the package dry run passed. The package contained 38 files, including both runtime entries, all local modules, the manifest, overview and declared assets. All seven Chromium tests passed against the bundled 0.22.0 app in 44.0 seconds. Desktop and compact flows covered task launch, navigation, a lost coordinator reply, provider defaults, task discovery, archive retry and optional Local cleanup. Project-specific options remained available in settings and were flagged when unavailable to a No project task.
 
