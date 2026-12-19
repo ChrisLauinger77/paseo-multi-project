@@ -122,7 +122,6 @@ export function deriveTitle(task: string) {
 }
 
 export const RUN_METADATA = "multi-project.run";
-export const SUBMISSION_PREFIX = "multi-project.submission.";
 export const CANCELLED_METADATA = "multi-project.cancelled";
 // Pass the SDK snapshot through unchanged. Validate only placement, the
 // directory used by workspace.agents.create(), and our own metadata.
@@ -143,7 +142,13 @@ export const coordinatorRpc = defineRpc({
 });
 export type CoordinatorRequest = z.infer<typeof coordinatorRpc.input>;
 export type CoordinatorResult = z.infer<typeof coordinatorRpc.output>;
-// Only the app can confirm that no other submission or registered agent remains.
+export const cancelLaunchRpc = defineRpc({
+  name: "tasks.cancel",
+  input: z.object({ runId: z.uuid(), workspace: coordinatorWorkspaceSchema }),
+  output: z.enum(["pending", "registered", "cancelled"]),
+});
+export type CancelRequest = z.infer<typeof cancelLaunchRpc.input>;
+export type CancelResult = z.infer<typeof cancelLaunchRpc.output>;
 export type TaskLaunchResult =
   | Extract<CoordinatorResult, { agentId: string }>
   | { error: string; workspaceId: string; retryWithNewIdentity: true };

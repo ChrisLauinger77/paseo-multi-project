@@ -1,5 +1,15 @@
 # Validation
 
+## Coordinator registration and retry after plugin reload — 2026-12-19
+
+The current launch flow supersedes the earlier submission markers and five-minute grace period described below. Tests on stock Paseo 0.22.0 paused the test provider inside session creation, before the coordinator was visible. While startup was paused, retries with the app clock shifted an hour forward and backward preserved the workspace and the same launch ID. The test simulated clock changes without waiting five minutes.
+
+Two tests reloaded the plugin on the running isolated daemon during that pause and failed retry validation. In both cases the new plugin wrote the cancellation flag while the directory was still present. The retry stayed pending until the provider was released. Successful registration recovered the original coordinator. Rejected startup allowed the retry to remove the empty directory. This exercises the ordering of agent creation and an empty agent metadata patch on the stock daemon. The tests did not restart the entire daemon.
+
+Fault injection covered a failed cancellation write after a definite provider failure, a lost cancellation reply, an ambiguous rejection with no agent and cancellation between final validation and the creation hook. The provider error survived failed writes, and retry after reload cleaned up. A separate test closed the coordinator, changed its workspace cancellation flag and exercised Paseo’s `createAgentFromRecord` path. The one-time placement metadata was absent and the reopened agent retained its discovery tool.
+
+On Node 22.24.0, 31 unit tests, 41 compatibility tests (110.48 seconds) and seven Chromium tests (46.9 seconds) passed. A focused rerun also verified reopening with a stale directory path in legacy metadata. The separate 20 MiB image test delivered all eight images with a 2,176-byte coordinator request. Typecheck, lint, formatting and the 39-file package dry run passed. No paid provider, native device or live relay was used.
+
 ## Cancellation recovery and coordinator placement — 2026-12-19
 
 The stock 0.22.0 daemon resolves the working directory by workspace ID before calling `agent.create.before`. The placement test sent a selected repository’s path with a genuine No project ID and matching metadata. The hook rejected the mismatch before the test provider opened a coordinator session. A second test replayed the request after a confirmed startup failure and directory removal. The RPC returned a cancelled result and made no further provider attempt.

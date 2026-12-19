@@ -6,7 +6,13 @@ import { Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
 import { launchTask, listTasks } from "./tasks";
-import { coordinatorRpc, catalogRpc, validateLaunchRpc, prepareRpc } from "../shared/contracts";
+import {
+  cancelLaunchRpc,
+  coordinatorRpc,
+  catalogRpc,
+  validateLaunchRpc,
+  prepareRpc,
+} from "../shared/contracts";
 import {
   catalogOptionError,
   initialAgentConfig,
@@ -26,6 +32,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const defaults = useSettings(agentDefaults);
   const readCatalog = useRpc(catalogRpc),
     create = useRpc(coordinatorRpc),
+    cancel = useRpc(cancelLaunchRpc),
     validate = useRpc(validateLaunchRpc),
     prepare = useRpc(prepareRpc);
   const queryClient = useQueryClient();
@@ -190,7 +197,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   async function submit() {
     const result = await form.submit({
       prepare: () => prepare({}),
-      launch: (input) => launchTask(input, paseo, validate, create),
+      launch: (input) => launchTask(input, paseo, { cancel, validate, create }),
     });
     if (result) {
       void tasks.refetch();

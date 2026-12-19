@@ -67,7 +67,7 @@ The coordinator uses Paseo tools to prepare targets and start children; it does 
 
 A failed launch keeps the input and attachment references. For an uncertain outcome, select **Retry task** without changing the form. The plugin checks for the original coordinator before revalidating the request, even if the provider catalog is offline. If you reload or edit the task first, check Recent tasks for an existing coordinator before starting again.
 
-If validation fails while an earlier request is still starting the coordinator, **Retry task** keeps the original identity and workspace. If the server loses contact with Paseo before receiving a final creation result, the plugin allows five minutes for a delayed registration before a failed retry can cancel that launch. Cleanup runs on retry. It never runs on a timer.
+If validation fails while the coordinator is starting, **Retry task** keeps the original identity and workspace. Paseo checks whether the coordinator registered before the plugin can clean up. If the check is interrupted, retry with the same input when the connection recovers. There is no time limit on startup for cleanup purposes.
 
 After cancellation or a confirmed failure before registration, the plugin tries to archive the empty No project workspace. Files and agents, including archived agents, prevent removal. If a retry reports that the launch was cancelled, **Start task** uses a fresh identity.
 

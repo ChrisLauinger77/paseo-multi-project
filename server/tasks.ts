@@ -1,12 +1,17 @@
-import { randomUUID } from "node:crypto";
-import type { PluginHandlerContext, PluginHookPayload } from "@getpaseo/plugin/server";
+import { z } from "zod";
+import type {
+  PluginHandlerContext,
+  PluginHookPayload,
+  PluginHookContext,
+} from "@getpaseo/plugin/server";
 import {
   TASK_LABEL,
   deriveTitle,
   PLUGIN_LABEL,
   INPUT_LABEL,
   RUN_METADATA,
-  SUBMISSION_PREFIX,
+  type CancelRequest,
+  type CancelResult,
   CANCELLED_METADATA,
   type CoordinatorRequest,
   type CoordinatorResult,
@@ -20,19 +25,34 @@ import { listProjects, validateTargets } from "./projects";
 import { buildOrchestrationPrompt } from "../shared/prompt";
 import { readFeatures } from "./catalog";
 
-// Only rejected calls without a terminal event enter this grace period.
-// A call still awaiting the daemon has no deadline.
-const UNKNOWN_GRACE_MS = 5 * 60 * 1000;
-const DIRECTORY_METADATA = "multi-project.coordinator-directory";
+type Paseo = PluginHandlerContext["paseo"];
+type Workspace = Awaited<ReturnType<Paseo["workspaces"]["list"]>>["entries"][number];
+const LAUNCH_METADATA = "multi-project.launch";
+const claim = z.object({ runId: z.uuid(), directory: z.string() });
 
-// Paseo resolves the actual cwd from the active workspace before this hook.
-// Reject any discrepancy before the provider opens a session.
-export async function verifyCoordinatorDirectory({
-  request,
-}: PluginHookPayload<"agent.create.before">) {
-  const claimed = request.metadata?.[DIRECTORY_METADATA];
-  if (claimed !== undefined && (!request.workspaceId || request.config.cwd !== claimed))
+// The host has resolved the actual workspace, and this hook runs inside
+// registration for the agent ID. Consume the claim before Paseo saves the agent.
+export async function verifyCoordinatorDirectory(
+  { request }: PluginHookPayload<"agent.create.before">,
+  { paseo }: PluginHookContext,
+) {
+  const metadata = { ...request.metadata };
+  if (!(LAUNCH_METADATA in metadata)) return;
+  const { runId, directory } = claim.parse(metadata[LAUNCH_METADATA]);
+  if (!request.workspaceId || request.config.cwd !== directory)
     throw new Error("Coordinator directory does not match the host workspace.");
+  // A snapshot-backed handle retains the daemon's merged metadata even
+  // when this connection cannot list No project workspaces.
+  const workspace = paseo.workspaces.ref({
+    id: request.workspaceId,
+    workspaceDirectory: directory,
+  } as Workspace);
+  await workspace.setMetadata({});
+  const current = workspace.current()?.metadata;
+  if (current?.[RUN_METADATA] !== runId || current[CANCELLED_METADATA])
+    throw new Error("This launch was cancelled or the workspace changed.");
+  delete metadata[LAUNCH_METADATA];
+  return { ...request, metadata };
 }
 
 async function checkLaunch(
@@ -99,7 +119,6 @@ async function coordinatorWorkspace(
     throw new Error("Coordinator directory does not match the host workspace.");
   // The SDK expects its entire snapshot, including opaque host fields that
   // the RPC passes through. Only the ID and directory are used for placement.
-  type Workspace = NonNullable<typeof current>;
   const workspace = paseo.workspaces.ref(current ?? (snapshot as unknown as Workspace));
   // An empty patch returns the daemon's metadata even for hidden workspaces.
   await workspace.setMetadata({});
@@ -114,31 +133,17 @@ export async function createCoordinator(
   store: AttachmentStore,
 ): Promise<CoordinatorResult> {
   const workspace = await coordinatorWorkspace(snapshot, task.id, paseo);
-  // Each invocation owns one key. A failed recheck must never clear a
-  // concurrent submission. The merged patch also fences out late requests.
-  const submission = SUBMISSION_PREFIX + randomUUID();
-  await workspace.setMetadata({ [submission]: true });
-  const metadata = workspace.current()?.metadata;
-  if (
-    metadata?.[RUN_METADATA] !== task.id ||
-    metadata[submission] !== true ||
-    metadata[CANCELLED_METADATA]
-  ) {
-    await workspace.setMetadata({ [submission]: null });
-    if (metadata?.[RUN_METADATA] === task.id && metadata[CANCELLED_METADATA])
-      return {
-        workspaceId: workspace.id,
-        cancelled: true,
-        error: "This launch was cancelled. Start the task again.",
-      };
-    throw new Error("Workspace unavailable for coordinator creation.");
-  }
+  if (workspace.current()?.metadata?.[CANCELLED_METADATA])
+    return {
+      workspaceId: workspace.id,
+      cancelled: true,
+      error: "This launch was cancelled. Start the task again.",
+    };
   const title = deriveTitle(task.task);
   let checked;
   try {
     checked = await checkLaunch(task, paseo, store);
   } catch (error) {
-    await workspace.setMetadata({ [submission]: null });
     return {
       error: error instanceof Error ? error.message : String(error),
       workspaceId: workspace.id,
@@ -154,12 +159,10 @@ export async function createCoordinator(
     provider: `${input.config.provider}/${input.config.model}`,
   };
   let failedBeforeRegistration = false;
-  let terminal = false;
-  let coordinator;
+
   try {
-    coordinator = await workspace.agents.create({
+    const coordinator = await workspace.agents.create({
       onEvent: (snapshot) => {
-        terminal = snapshot.phase === "completed" || snapshot.phase === "failed";
         failedBeforeRegistration =
           snapshot.phase === "failed" &&
           snapshot.outcomeUnknown === false &&
@@ -167,7 +170,7 @@ export async function createCoordinator(
           !snapshot.agent;
       },
       agentId: input.id,
-      metadata: { [DIRECTORY_METADATA]: snapshot.workspaceDirectory },
+      metadata: { [LAUNCH_METADATA]: { runId: input.id, directory: snapshot.workspaceDirectory } },
       config: agentConfig,
       title,
       attachments: attachments.map((file) => ({ type: "uploaded_file" as const, ...file })),
@@ -186,21 +189,66 @@ export async function createCoordinator(
         attachments,
       }),
     });
+    return { agentId: coordinator.id, workspaceId: workspace.id };
   } catch (error) {
-    // A terminal daemon event ends this invocation, even when the outcome
-    // needs reconciliation. A transport failure can precede registration.
-    await workspace.setMetadata({
-      [submission]: terminal ? null : Date.now() + UNKNOWN_GRACE_MS,
-      // Close admission in the same patch, even if the app loses this reply.
-      ...(failedBeforeRegistration ? { [CANCELLED_METADATA]: true } : {}),
-    });
     if (!failedBeforeRegistration) throw error;
-    return {
+    // The app confirms cancellation independently before cleanup. Preserve
+    // the provider error even when this first write loses its reply.
+    const failure = {
       error: error instanceof Error ? error.message : String(error),
       workspaceId: workspace.id,
-      cancelled: true,
     };
+    try {
+      await workspace.setMetadata({ [CANCELLED_METADATA]: true });
+      return { ...failure, cancelled: true };
+    } catch {
+      return failure;
+    }
   }
-  await workspace.setMetadata({ [submission]: null });
-  return { agentId: coordinator.id, workspaceId: workspace.id };
+}
+
+// A live request is protected until it settles. A restart loses this local
+// optimization, so correctness also relies on the daemon registration check.
+export function coordinatorLaunches(store: AttachmentStore) {
+  const active = new Set<string>();
+  return {
+    async create(request: CoordinatorRequest, paseo: Paseo): Promise<CoordinatorResult> {
+      const id = request.task.id;
+      if (active.has(id))
+        throw new Error("Coordinator creation is still pending. Retry this task.");
+      active.add(id);
+      try {
+        return await createCoordinator(request, paseo, store);
+      } finally {
+        active.delete(id);
+      }
+    },
+    async cancel(
+      { runId, workspace: snapshot }: CancelRequest,
+      paseo: Paseo,
+    ): Promise<CancelResult> {
+      if (active.has(runId)) return "pending";
+      active.add(runId);
+      try {
+        const workspace = await coordinatorWorkspace(snapshot, runId, paseo);
+        await workspace.setMetadata({ [CANCELLED_METADATA]: true });
+        const metadata = workspace.current()?.metadata;
+        if (metadata?.[RUN_METADATA] !== runId || metadata[CANCELLED_METADATA] !== true)
+          throw new Error("Launch cancellation was not confirmed.");
+
+        // On Paseo 0.22 agent metadata writes queue behind creation for this
+        // ID. Any creation queued later must pass the cancellation hook above.
+        try {
+          await paseo.agents.ref(runId).setMetadata({});
+          return "registered";
+        } catch (error) {
+          if (error instanceof Error && error.message === `Agent not found: ${runId}`)
+            return "cancelled";
+          throw error;
+        }
+      } finally {
+        active.delete(runId);
+      }
+    },
+  };
 }

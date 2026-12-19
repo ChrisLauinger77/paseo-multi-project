@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { fixture, TASK_LABEL, PLUGIN_LABEL, PASEO_VERSION, deferred } from "./fixture";
 import {
   DISCOVERY_TOOL,
@@ -8,7 +8,6 @@ import {
   MAX_ATTACHMENT_BYTES,
   RUN_METADATA,
   CANCELLED_METADATA,
-  SUBMISSION_PREFIX,
   coordinatorWorkspaceSchema,
   type CoordinatorRequest,
   validateLaunchRpc,
@@ -21,7 +20,7 @@ import { AttachmentStore } from "../server/attachments";
 import { access, writeFile, readFile, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { archiveTask } from "../client/archive";
-import { createCoordinator } from "../server/tasks";
+import { createCoordinator, coordinatorLaunches } from "../server/tasks";
 import { launchTask, listTasks } from "../client/tasks";
 import { createTaskForm } from "../client/form";
 import { sortProjects } from "../shared/projects";
@@ -42,9 +41,12 @@ test("cleans up the empty No project workspace on definite startup failure and r
       prepare: async () => prepareRpc.output.parse(await f.rpc(prepareRpc.name, {})),
       launch: async (input: TaskLaunch) => {
         requests.push(input);
-        const reply = await launchTask(input, f.paseo, f.validate, (request) => {
-          delayed = request;
-          return f.create(request);
+        const reply = await launchTask(input, f.paseo, {
+          ...f,
+          create: (request) => {
+            delayed = request;
+            return f.create(request);
+          },
         });
         replies.push(reply);
         return reply;
@@ -128,9 +130,11 @@ test.each(["completed", "missing", "outcome unknown"])(
         },
       };
       await expect(
-        launchTask(f.request, f.paseo, f.validate, (request) =>
-          createCoordinator(request, interrupted, new AttachmentStore(f.attachmentDirectory)),
-        ),
+        launchTask(f.request, f.paseo, {
+          ...f,
+          create: (request) =>
+            createCoordinator(request, interrupted, new AttachmentStore(f.attachmentDirectory)),
+        }),
       ).rejects.toThrow("Response lost");
       expect(await f.paseo.workspaces.ref(workspaceId!).refresh()).not.toBeNull();
       // Disabled tools would make validation reject, but creation already succeeded.
@@ -140,7 +144,7 @@ test.each(["completed", "missing", "outcome unknown"])(
       expect(retried.agentId).toBe(f.request.id);
       expect(retried.workspaceId).toBe(workspaceId);
       await expect(
-        launchTask({ ...f.request, task: "Different input" }, f.paseo, f.validate, f.create),
+        launchTask({ ...f.request, task: "Different input" }, f.paseo, f),
       ).rejects.toThrow("This launch identity is already in use");
       expect((await f.paseo.agents.list()).entries.map((entry) => entry.agent.id)).toEqual([
         retried.agentId,
@@ -188,28 +192,26 @@ test.each([true, false])(
         },
       };
       await expect(
-        launchTask(f.request, f.paseo, f.validate, (input) => {
-          request = input;
-          return createCoordinator(input, interrupted, new AttachmentStore(f.attachmentDirectory));
+        launchTask(f.request, f.paseo, {
+          ...f,
+          create: (input) => {
+            request = input;
+            return createCoordinator(
+              input,
+              interrupted,
+              new AttachmentStore(f.attachmentDirectory),
+            );
+          },
         }),
       ).rejects.toThrow("Outcome unknown");
       const workspace = f.paseo.workspaces.ref(request.workspace.id);
       const metadata = (await workspace.refresh())!.metadata!;
-      const entries = Object.entries(metadata).filter(([key]) => key.startsWith(SUBMISSION_PREFIX));
+      const entries = Object.entries(metadata).filter(([key]) =>
+        key.startsWith("multi-project.submission."),
+      );
       await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
-      if (terminal) {
-        expect(entries).toEqual([]);
-      } else {
-        expect(entries).toHaveLength(1);
-        const [key, until] = entries[0]!;
-        expect(until).toBeGreaterThan(Date.now());
-        await expect(launchTask(f.request, f.paseo, f.validate, f.create)).rejects.toThrow(
-          "Enable Paseo tools",
-        );
-        // Advance only this marker via the public SDK, leaving the daemon clock alone.
-        await workspace.setMetadata({ [key]: Date.now() - 1 });
-      }
-      const result = await launchTask(f.request, f.paseo, f.validate, f.create);
+      expect(entries).toEqual([]);
+      const result = await launchTask(f.request, f.paseo, f);
       expect(result).toMatchObject({ retryWithNewIdentity: true, workspaceId: workspace.id });
       expect(await workspace.refresh()).toBeNull();
       expect((await f.paseo.agents.list()).entries).toEqual([]);
@@ -220,11 +222,13 @@ test.each([true, false])(
   60000,
 );
 
-test("recovers a cancellation whose metadata acknowledgement was lost", async () => {
+test("preserves the provider failure when writing cancellation fails and reconciles on retry", async () => {
   const f = await fixture();
   try {
+    f.sessionFailures.remaining = 1;
+    const input = { ...f.request, task: "FAIL_COORDINATOR_START" };
     let workspaceId!: string;
-    const disconnected = {
+    const failing = {
       ...f.paseo,
       workspaces: {
         ...f.paseo.workspaces,
@@ -233,13 +237,79 @@ test("recovers a cancellation whose metadata acknowledgement was lost", async ()
           return {
             ...handle,
             async setMetadata(patch: Parameters<typeof handle.setMetadata>[0]) {
+              if (patch[CANCELLED_METADATA]) throw new Error("Metadata write failed");
               await handle.setMetadata(patch);
-              if (patch[CANCELLED_METADATA]) throw new Error("Cancellation response lost");
             },
           };
         },
       },
     };
+    const launches = coordinatorLaunches(new AttachmentStore(f.attachmentDirectory));
+    await expect(
+      launchTask(input, f.paseo, {
+        ...f,
+        cancel: (request) => launches.cancel(request, failing),
+        create: (request) => {
+          workspaceId = request.workspace.id;
+          return launches.create(request, failing);
+        },
+      }),
+    ).rejects.toThrow("Test provider rejected coordinator startup");
+    const ws = f.paseo.workspaces.ref(workspaceId);
+    expect(await ws.refresh()).not.toBeNull();
+    await f.driver.reloadPlugin("paseo-multi-project");
+    await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
+    expect(await launchTask(input, f.paseo, f)).toMatchObject({
+      workspaceId,
+      retryWithNewIdentity: true,
+    });
+    expect(await ws.refresh()).toBeNull();
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("the creation hook blocks a request cancelled after server validation", async () => {
+  const f = await fixture();
+  try {
+    const late = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const ws = f.paseo.workspaces.ref(input);
+          return {
+            ...ws,
+            agents: {
+              async create(options: Parameters<typeof ws.agents.create>[0]) {
+                await ws.setMetadata({ [CANCELLED_METADATA]: true });
+                return ws.agents.create(options);
+              },
+            },
+          };
+        },
+      },
+    };
+    const result = await launchTask(f.request, f.paseo, {
+      ...f,
+      create: (request) =>
+        createCoordinator(request, late, new AttachmentStore(f.attachmentDirectory)),
+    });
+    expect(result).toMatchObject({
+      retryWithNewIdentity: true,
+      error: expect.stringContaining("launch was cancelled"),
+    });
+    expect(f.launches.some(({ context }) => context?.agentId === f.request.id)).toBe(false);
+    expect((await f.paseo.agents.list()).entries).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("recovers a cancellation whose metadata acknowledgement was lost", async () => {
+  const f = await fixture();
+  try {
+    let workspaceId!: string;
     const form = createTaskForm();
     form.setTask(f.request.task);
     form.setConfig(f.request.config);
@@ -249,15 +319,22 @@ test("recovers a cancellation whose metadata acknowledgement was lost", async ()
       prepare: async () => prepareRpc.output.parse(await f.rpc(prepareRpc.name, {})),
       launch: (input: TaskLaunch) => {
         ids.push(input.id);
-        if (ids.length > 1) return launchTask(input, f.paseo, f.validate, f.create);
-        return launchTask(input, disconnected, f.validate, async (request) => {
-          workspaceId = request.workspace.id;
-          return { error: "Model unavailable", workspaceId };
+        if (ids.length > 1) return launchTask(input, f.paseo, f);
+        return launchTask(input, f.paseo, {
+          ...f,
+          cancel: async (request) => {
+            expect(await f.cancel(request)).toBe("cancelled");
+            throw new Error("Cancellation response lost");
+          },
+          create: async (request) => {
+            workspaceId = request.workspace.id;
+            return { error: "Model unavailable", workspaceId };
+          },
         });
       },
     };
     expect(await form.submit(client)).toBeNull();
-    expect(form.getState()).toMatchObject({ canRetry: true, error: "Cancellation response lost" });
+    expect(form.getState()).toMatchObject({ canRetry: true, error: "Model unavailable" });
     const workspace = f.paseo.workspaces.ref(workspaceId);
     expect((await workspace.refresh())?.metadata?.[CANCELLED_METADATA]).toBe(true);
     expect(await form.submit(client)).toBeNull();
@@ -275,57 +352,121 @@ test("recovers a cancellation whose metadata acknowledgement was lost", async ()
   }
 }, 60000);
 
-test("preserves an in-flight coordinator through both retry validation failures", async () => {
+test("preserves a slow coordinator across both retry failures and a skewed app clock", async () => {
   const f = await fixture();
-  const started = deferred();
-  const resume = deferred();
+  f.startup.hold = true;
   try {
-    const delayed = {
-      ...f.paseo,
-      workspaces: {
-        ...f.paseo.workspaces,
-        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
-          const workspace = f.paseo.workspaces.ref(input);
-          return {
-            ...workspace,
-            agents: {
-              async create(options: Parameters<typeof workspace.agents.create>[0]) {
-                started.resolve();
-                await resume.promise;
-                return workspace.agents.create(options);
-              },
-            },
-          };
-        },
-      },
-    };
     let workspaceId!: string;
-    const original = launchTask(f.request, f.paseo, f.validate, (request) => {
-      workspaceId = request.workspace.id;
-      return createCoordinator(request, delayed, new AttachmentStore(f.attachmentDirectory));
+    const original = launchTask(f.request, f.paseo, {
+      ...f,
+      create: (request) => {
+        workspaceId = request.workspace.id;
+        return f.create(request);
+      },
     });
-    await Promise.race([started.promise, original]);
+    await Promise.race([f.startup.entered.promise, original]);
     expect(await f.paseo.agents.ref(f.request.id).refresh()).toBeNull();
-    await expect(
-      launchTask(
-        f.request,
-        f.paseo,
-        async (input) => {
-          await f.validate(input);
-          await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
-        },
-        f.create,
-      ),
-    ).rejects.toThrow("Enable Paseo tools");
-    await expect(f.launch()).rejects.toThrow("Enable Paseo tools");
-    expect(await f.paseo.workspaces.ref(workspaceId).refresh()).not.toBeNull();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(now + 60 * 60 * 1000);
+      await expect(launchTask(f.request, f.paseo, f)).rejects.toThrow("still pending");
+      await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
+      for (const offset of [1, -1]) {
+        clock.mockReturnValue(now + offset * 60 * 60 * 1000);
+        await expect(f.launch()).rejects.toThrow("Enable Paseo tools");
+        expect(await f.paseo.workspaces.ref(workspaceId).refresh()).not.toBeNull();
+      }
+    } finally {
+      clock.mockRestore();
+    }
     await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: true } });
-    resume.resolve();
+    f.startup.release.resolve();
     expect(await original).toEqual({ agentId: f.request.id, workspaceId });
     expect(await f.launch()).toEqual(await original);
     expect((await f.paseo.agents.list()).entries).toHaveLength(1);
   } finally {
-    resume.resolve();
+    await f.close();
+  }
+}, 60000);
+
+test.each([false, true])(
+  "a fresh plugin waits for registration after losing the original creation request, fail=%s",
+  async (fail) => {
+    const f = await fixture();
+    f.startup.hold = true;
+    f.sessionFailures.remaining = fail ? 1 : 0;
+    const input = fail ? { ...f.request, task: "FAIL_COORDINATOR_START" } : f.request;
+    try {
+      let request!: CoordinatorRequest;
+      const original = launchTask(input, f.paseo, {
+        ...f,
+        create: async (submission) => {
+          request = submission;
+          await f.create(submission);
+          throw new Error("Lost creation reply");
+        },
+      }).catch((error) => error);
+      await Promise.race([f.startup.entered.promise, original]);
+      const ws = f.paseo.workspaces.ref(request.workspace.id);
+      await f.driver.reloadPlugin("paseo-multi-project");
+      let settled = false;
+      const retry = launchTask(input, f.paseo, {
+        ...f,
+        validate: async () => {
+          throw new Error("Provider unavailable");
+        },
+      }).finally(() => {
+        settled = true;
+      });
+      await expect
+        .poll(async () => (await ws.refresh())?.metadata?.[CANCELLED_METADATA])
+        .toBe(true);
+      expect(settled).toBe(false);
+      expect(await f.paseo.agents.ref(input.id).refresh()).toBeNull();
+      await access(request.workspace.workspaceDirectory);
+      f.startup.release.resolve();
+      await original;
+      if (fail) {
+        expect(await retry).toMatchObject({
+          retryWithNewIdentity: true,
+          workspaceId: ws.id,
+          error: "Provider unavailable",
+        });
+        expect(await ws.refresh()).toBeNull();
+        await expect(access(request.workspace.workspaceDirectory)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      } else {
+        expect(await retry).toEqual({ agentId: input.id, workspaceId: ws.id });
+        expect(await ws.refresh()).not.toBeNull();
+      }
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+);
+
+test("reopening a coordinator without a provider session skips the initial placement check", async () => {
+  const f = await fixture();
+  try {
+    const coordinator = await f.launch();
+    const agent = f.paseo.agents.ref(coordinator.agentId);
+    expect((await agent.refresh())!.agent.metadata?.["multi-project.launch"]).toBeUndefined();
+    f.coordinator.resolve();
+    await agent.waitForFinish(10000);
+    // Older coordinators may still carry a path from before a workspace move.
+    await agent.setMetadata({ "multi-project.coordinator-directory": path.join(f.root, "old") });
+    const manager = f.daemon.daemon.agentManager;
+    await manager.closeAgent(coordinator.agentId);
+    const ws = f.paseo.workspaces.ref(coordinator.workspaceId);
+    await ws.setMetadata({ [CANCELLED_METADATA]: true });
+    // Exercise Paseo's no-session fallback directly, preserving the stored agent.
+    const reopened = await manager.createAgentFromRecord(coordinator.agentId);
+    expect(reopened.id).toBe(coordinator.agentId);
+    expect((await f.tools(coordinator.agentId)).names()).toContain(DISCOVERY_TOOL);
+  } finally {
     await f.close();
   }
 }, 60000);
@@ -338,9 +479,12 @@ test.each([false, true])(
       const other = await f.paseo.workspaces.create({ source: { kind: "managed_directory" } });
       let lost!: CoordinatorRequest;
       await expect(
-        launchTask(f.request, f.paseo, f.validate, async (request) => {
-          lost = request;
-          throw new Error("Request lost");
+        launchTask(f.request, f.paseo, {
+          ...f,
+          create: async (request) => {
+            lost = request;
+            throw new Error("Request lost");
+          },
         }),
       ).rejects.toThrow("Request lost");
       const workspace = f.paseo.workspaces.ref(lost.workspace.id);
@@ -348,7 +492,7 @@ test.each([false, true])(
       const file = path.join(lost.workspace.workspaceDirectory, "keep.txt");
       if (hasFiles) await writeFile(file, "Keep this file");
       await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
-      const retry = await launchTask(f.request, f.paseo, f.validate, f.create);
+      const retry = await launchTask(f.request, f.paseo, f);
       expect(retry).toMatchObject({
         retryWithNewIdentity: true,
         workspaceId: workspace.id,
@@ -374,46 +518,31 @@ test.each([false, true])(
   60000,
 );
 
-test("withdraws cancellation when a delayed submission wins after the workspace refresh", async () => {
+test("recovers a delayed submission that registers just before cancellation", async () => {
   const f = await fixture();
   try {
     let delayed!: CoordinatorRequest;
     await expect(
-      launchTask(f.request, f.paseo, f.validate, async (request) => {
-        delayed = request;
-        throw new Error("Request delayed");
+      launchTask(f.request, f.paseo, {
+        ...f,
+        create: async (request) => {
+          delayed = request;
+          throw new Error("Request delayed");
+        },
       }),
     ).rejects.toThrow("Request delayed");
-    const racing = {
-      ...f.paseo,
-      workspaces: {
-        ...f.paseo.workspaces,
-        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
-          const workspace = f.paseo.workspaces.ref(input);
-          return {
-            ...workspace,
-            async setMetadata(patch: Parameters<typeof workspace.setMetadata>[0]) {
-              if (patch[CANCELLED_METADATA]) await f.create(delayed);
-              await workspace.setMetadata(patch);
-            },
-          };
-        },
+    const result = await launchTask(f.request, f.paseo, {
+      ...f,
+      cancel: async (request) => {
+        await f.create(delayed);
+        return f.cancel(request);
       },
-    };
-    await expect(
-      launchTask(
-        f.request,
-        racing,
-        async () => {
-          throw new Error("Provider unavailable");
-        },
-        f.create,
-      ),
-    ).rejects.toThrow("Provider unavailable");
-    const snapshot = await f.paseo.workspaces.ref(delayed.workspace.id).refresh();
-    expect(snapshot?.metadata?.[CANCELLED_METADATA]).toBeUndefined();
+      validate: async () => {
+        throw new Error("Provider unavailable");
+      },
+    });
+    expect(result).toEqual({ agentId: f.request.id, workspaceId: delayed.workspace.id });
     expect((await f.paseo.agents.list()).entries).toHaveLength(1);
-    expect(await f.launch()).toEqual({ agentId: f.request.id, workspaceId: delayed.workspace.id });
   } finally {
     await f.close();
   }
@@ -422,16 +551,19 @@ test("withdraws cancellation when a delayed submission wins after the workspace 
 test("accepts new host statuses, script descriptors and optional project display fields", async () => {
   const f = await fixture();
   try {
-    const result = await launchTask(f.request, f.paseo, f.validate, async (request) => {
-      const workspace = coordinatorWorkspaceSchema.parse({
-        ...request.workspace,
-        status: "new-host-state",
-        scripts: [{ name: "default" }],
-        projectDisplayName: "No project",
-        future: { value: 1 },
-      });
-      expect(workspace.future).toEqual({ value: 1 });
-      return f.create({ ...request, workspace });
+    const result = await launchTask(f.request, f.paseo, {
+      ...f,
+      create: async (request) => {
+        const workspace = coordinatorWorkspaceSchema.parse({
+          ...request.workspace,
+          status: "new-host-state",
+          scripts: [{ name: "default" }],
+          projectDisplayName: "No project",
+          future: { value: 1 },
+        });
+        expect(workspace.future).toEqual({ value: 1 });
+        return f.create({ ...request, workspace });
+      },
     });
     expect(result).toHaveProperty("agentId", f.request.id);
   } finally {
@@ -442,15 +574,17 @@ test("accepts new host statuses, script descriptors and optional project display
 test("rejects a forged coordinator directory before opening a provider session", async () => {
   const f = await fixture();
   try {
-    const result = await launchTask(f.request, f.paseo, f.validate, (request) =>
-      f.create({
-        ...request,
-        workspace: {
-          ...request.workspace,
-          workspaceDirectory: f.request.projects[0]!.projectRootPath,
-        },
-      }),
-    );
+    const result = await launchTask(f.request, f.paseo, {
+      ...f,
+      create: (request) =>
+        f.create({
+          ...request,
+          workspace: {
+            ...request.workspace,
+            workspaceDirectory: f.request.projects[0]!.projectRootPath,
+          },
+        }),
+    });
     expect(result).toMatchObject({
       retryWithNewIdentity: true,
       error: expect.stringContaining("directory does not match"),
@@ -501,9 +635,12 @@ test("rechecks attachment integrity after workspace creation and keeps image byt
     const input = { ...f.request, attachments: [file] };
     const [stored] = await new AttachmentStore(f.attachmentDirectory).resolve([file]);
     expect(await f.rpc(validateLaunchRpc.name, input)).toEqual({});
-    const result = await launchTask(input, f.paseo, f.validate, async (request) => {
-      await writeFile(stored!.path, "modified");
-      return f.create(request);
+    const result = await launchTask(input, f.paseo, {
+      ...f,
+      create: async (request) => {
+        await writeFile(stored!.path, "modified");
+        return f.create(request);
+      },
     });
     expect(result).toMatchObject({
       retryWithNewIdentity: true,

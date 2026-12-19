@@ -7,8 +7,8 @@ import {
   type TaskLaunch,
   type TaskLaunchResult,
   RUN_METADATA,
-  CANCELLED_METADATA,
-  SUBMISSION_PREFIX,
+  type CancelRequest,
+  type CancelResult,
   type CoordinatorResult,
   deriveTitle,
   coordinatorWorkspaceSchema,
@@ -20,7 +20,7 @@ export type TaskSummary = Awaited<ReturnType<typeof listTasks>>["tasks"][number]
 
 async function findLaunchWorkspace(paseo: TaskApi, runId: string) {
   let cursor: string | undefined;
-  let match: string | undefined;
+  let match: CancelRequest["workspace"] | undefined;
   do {
     const page = await paseo.workspaces.list({
       page: { limit: 200, ...(cursor ? { cursor } : {}) },
@@ -28,7 +28,7 @@ async function findLaunchWorkspace(paseo: TaskApi, runId: string) {
     for (const workspace of page.entries) {
       if (!isLaunchWorkspace(workspace, runId)) continue;
       if (match) return; // Cannot identify the correct directory safely.
-      match = workspace.id;
+      match = coordinatorWorkspaceSchema.parse(workspace);
     }
     cursor = page.pageInfo.nextCursor ?? undefined;
   } while (cursor);
@@ -53,68 +53,34 @@ async function failedLaunch(
   };
 }
 
-function hasSubmission(metadata: Record<string, unknown> | undefined) {
-  return Object.entries(metadata ?? {}).some(
-    ([key, value]) =>
-      key.startsWith(SUBMISSION_PREFIX) && (typeof value !== "number" || value > Date.now()),
-  );
-}
+type CancelLaunch = (request: CancelRequest) => Promise<CancelResult>;
 
 async function cancelLaunch(
   paseo: TaskApi,
-  runId: string,
+  cancel: CancelLaunch,
+  input: TaskLaunch,
   error: unknown,
-  workspaceId?: string,
-  alreadyCancelled = false,
+  launchWorkspace?: CancelRequest["workspace"],
 ): Promise<TaskLaunchResult> {
-  const id = workspaceId ?? (await findLaunchWorkspace(paseo, runId));
-  if (!id) throw error;
-  const workspace = paseo.workspaces.ref(id);
-  const snapshot = await workspace.refresh();
-  if (!snapshot && alreadyCancelled)
-    return {
-      retryWithNewIdentity: true,
-      workspaceId: id,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  if (
-    !snapshot ||
-    snapshot.id !== id ||
-    !isLaunchWorkspace(snapshot, runId) ||
-    hasSubmission(snapshot.metadata)
-  )
-    throw error;
-
-  // Empty does not imply idle. Cancel late requests and check the daemon's
-  // merged metadata for a submission that raced our refresh.
-  const expired = Object.keys(snapshot.metadata ?? {}).filter((key) =>
-    key.startsWith(SUBMISSION_PREFIX),
-  );
-  await workspace.setMetadata({
-    ...Object.fromEntries(expired.map((key) => [key, null])),
-    [CANCELLED_METADATA]: true,
-  });
-  const metadata = workspace.current()?.metadata;
-  if (metadata?.[RUN_METADATA] !== runId || !metadata[CANCELLED_METADATA]) throw error;
-  // A successful submission can clear its marker between the first agent
-  // lookup and cancellation. Check again after closing admission.
-  if (hasSubmission(metadata) || (await paseo.agents.ref(runId).refresh())?.agent) {
-    if (!snapshot.metadata?.[CANCELLED_METADATA])
-      await workspace.setMetadata({ [CANCELLED_METADATA]: null });
+  let workspace = launchWorkspace;
+  let status: CancelResult;
+  try {
+    workspace ??= await findLaunchWorkspace(paseo, input.id);
+    if (!workspace) throw error;
+    status = await cancel({ runId: input.id, workspace });
+  } catch {
+    // Cleanup is unconfirmed. Keep the original error and request identity.
     throw error;
   }
-  return failedLaunch(paseo, runId, id, error instanceof Error ? error.message : String(error));
+  if (status === "pending") throw error;
+  const existing = await findCoordinator(input, paseo);
+  if (existing) return existing;
+  if (status !== "cancelled") throw error;
+  const message = error instanceof Error ? error.message : String(error);
+  return failedLaunch(paseo, input.id, workspace.id, message);
 }
 
-// The app SDK opts into No project workspaces. Paseo 0.22.0's server plugin SDK
-// cannot see them or their agents, even when it initiates the creation.
-export async function launchTask(
-  raw: TaskLaunch,
-  paseo: TaskApi,
-  validate: (input: TaskLaunch) => Promise<unknown>,
-  create: (input: CoordinatorRequest) => Promise<CoordinatorResult>,
-): Promise<TaskLaunchResult> {
-  const input = launchSchema.parse(raw);
+async function findCoordinator(input: TaskLaunch, paseo: TaskApi) {
   // The run UUID is also the coordinator ID. Recover a lost reply before
   // consulting the provider catalog or checking attachments again.
   const existing = (await paseo.agents.ref(input.id).refresh())?.agent;
@@ -128,10 +94,30 @@ export async function launchTask(
       throw new Error("This launch identity is already in use.");
     return { agentId: existing.id, workspaceId: existing.workspaceId };
   }
+}
+
+// The app SDK opts into No project workspaces. Paseo 0.22.0's server plugin SDK
+// cannot see them or their agents, even when it initiates the creation.
+export async function launchTask(
+  raw: TaskLaunch,
+  paseo: TaskApi,
+  {
+    validate,
+    create,
+    cancel,
+  }: {
+    validate(input: TaskLaunch): Promise<unknown>;
+    create(input: CoordinatorRequest): Promise<CoordinatorResult>;
+    cancel: CancelLaunch;
+  },
+): Promise<TaskLaunchResult> {
+  const input = launchSchema.parse(raw);
+  const existing = await findCoordinator(input, paseo);
+  if (existing) return existing;
   try {
     await validate(input);
   } catch (error) {
-    return cancelLaunch(paseo, input.id, error);
+    return cancelLaunch(paseo, cancel, input, error);
   }
   const workspace = await paseo.workspaces.create({
     source: { kind: "managed_directory" },
@@ -139,12 +125,10 @@ export async function launchTask(
     metadata: { [RUN_METADATA]: input.id },
     idempotencyKey: `multi-project:${input.id}:context`,
   });
-  const result = await create({
-    task: input,
-    workspace: coordinatorWorkspaceSchema.parse(workspace.current()),
-  });
+  const snapshot = coordinatorWorkspaceSchema.parse(workspace.current());
+  const result = await create({ task: input, workspace: snapshot });
   if ("error" in result)
-    return cancelLaunch(paseo, input.id, new Error(result.error), workspace.id, result.cancelled);
+    return cancelLaunch(paseo, cancel, input, new Error(result.error), snapshot);
   return result;
 }
 

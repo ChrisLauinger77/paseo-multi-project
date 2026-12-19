@@ -20,6 +20,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import {
   coordinatorRpc,
+  cancelLaunchRpc,
+  type CancelRequest,
   type CoordinatorRequest,
   validateLaunchRpc,
   TASK_LABEL,
@@ -52,6 +54,7 @@ export async function fixture(
   const notifications: string[] = [];
   const rejectedOptions: string[] = [];
   const firstPrompt = deferred<AgentPromptInput>();
+  const startup = { hold: false, entered: deferred(), release: deferred() };
   const sessionFailures = { remaining: 0 };
   const attachmentDirectory = path.join(root, "plugin-attachments");
   function recordNotification(prompt: unknown) {
@@ -128,6 +131,10 @@ export async function fixture(
     capabilities: { ...inner.capabilities, supportsNativePaseoTools: native },
     async createSession(config, context, options) {
       launches.push({ config, context });
+      if (startup.hold && context?.agentId) {
+        startup.entered.resolve();
+        await startup.release.promise;
+      }
       if (config.title === "FAIL_COORDINATOR_START" && sessionFailures.remaining > 0) {
         sessionFailures.remaining--;
         throw new Error("Test provider rejected coordinator startup");
@@ -231,10 +238,12 @@ export async function fixture(
       driver!.invokePluginRpc("paseo-multi-project", method, input);
     const validate = async (input: TaskLaunch) =>
       validateLaunchRpc.output.parse(await rpc(validateLaunchRpc.name, input));
+    const cancel = async (input: CancelRequest) =>
+      cancelLaunchRpc.output.parse(await rpc(cancelLaunchRpc.name, input));
     const create = async (input: CoordinatorRequest) =>
       coordinatorRpc.output.parse(await rpc(coordinatorRpc.name, input));
     async function launch(input: TaskLaunch = request) {
-      const result = await launchTask(input, paseo, validate, create);
+      const result = await launchTask(input, paseo, { cancel, validate, create });
       if ("retryWithNewIdentity" in result) throw new Error(result.error);
       return result;
     }
@@ -270,12 +279,14 @@ export async function fixture(
       attachmentDirectory,
       firstPrompt,
       sessionFailures,
+      startup,
       daemon,
       driver,
       paseo,
       projects,
       request,
       launch,
+      cancel,
       validate,
       create,
       rpc,
@@ -295,6 +306,7 @@ export async function fixture(
         });
       },
       async close() {
+        startup.release.resolve();
         workers.resolve();
         coordinator.resolve();
         releaseSteer.resolve();
