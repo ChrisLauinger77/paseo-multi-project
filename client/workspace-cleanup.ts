@@ -1,6 +1,17 @@
 import { RUN_METADATA } from "../shared/contracts";
 import { listTaskAgents, type TaskApi } from "./agents";
 
+type Workspace = Awaited<ReturnType<TaskApi["workspaces"]["list"]>>["entries"][number];
+
+export function isLaunchWorkspace(snapshot: Workspace, runId: string) {
+  return (
+    snapshot.projectId === null &&
+    !snapshot.project &&
+    snapshot.workspaceKind === "directory" &&
+    snapshot.metadata?.[RUN_METADATA] === runId
+  );
+}
+
 export async function archiveEmptyWorkspaces(
   workspaceIds: Set<string>,
   paseo: TaskApi,
@@ -14,11 +25,7 @@ export async function archiveEmptyWorkspaces(
       const snapshot = await workspace.refresh();
       if (!snapshot || snapshot.id !== workspaceId) continue;
       const ownDirectory =
-        coordinator.workspaceId === workspaceId &&
-        snapshot.projectId === null &&
-        !snapshot.project &&
-        snapshot.workspaceKind === "directory" &&
-        snapshot.metadata?.[RUN_METADATA] === coordinator.runId;
+        coordinator.workspaceId === workspaceId && isLaunchWorkspace(snapshot, coordinator.runId);
       const local =
         !coordinator.failedLaunch &&
         snapshot.projectId &&

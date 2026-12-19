@@ -6,6 +6,10 @@ import {
   attachmentSchema,
   INPUT_LABEL,
   MAX_ATTACHMENT_BYTES,
+  RUN_METADATA,
+  CANCELLED_METADATA,
+  coordinatorWorkspaceSchema,
+  type CoordinatorRequest,
   validateLaunchRpc,
   prepareRpc,
   type TaskLaunch,
@@ -137,6 +141,196 @@ test.each(["completed", "missing", "outcome unknown"])(
   },
   60000,
 );
+
+test("preserves an in-flight coordinator through both retry validation failures", async () => {
+  const f = await fixture();
+  const started = deferred();
+  const resume = deferred();
+  try {
+    const delayed = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const workspace = f.paseo.workspaces.ref(input);
+          return {
+            ...workspace,
+            agents: {
+              async create(options: Parameters<typeof workspace.agents.create>[0]) {
+                started.resolve();
+                await resume.promise;
+                return workspace.agents.create(options);
+              },
+            },
+          };
+        },
+      },
+    };
+    let workspaceId!: string;
+    const original = launchTask(f.request, f.paseo, f.validate, (request) => {
+      workspaceId = request.workspace.id;
+      return createCoordinator(request, delayed, new AttachmentStore(f.attachmentDirectory));
+    });
+    await Promise.race([started.promise, original]);
+    expect(await f.paseo.agents.ref(f.request.id).refresh()).toBeNull();
+    await expect(
+      launchTask(
+        f.request,
+        f.paseo,
+        async (input) => {
+          await f.validate(input);
+          await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
+        },
+        f.create,
+      ),
+    ).rejects.toThrow("Enable Paseo tools");
+    await expect(f.launch()).rejects.toThrow("Enable Paseo tools");
+    expect(await f.paseo.workspaces.ref(workspaceId).refresh()).not.toBeNull();
+    await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: true } });
+    resume.resolve();
+    expect(await original).toEqual({ agentId: f.request.id, workspaceId });
+    expect(await f.launch()).toEqual(await original);
+    expect((await f.paseo.agents.list()).entries).toHaveLength(1);
+  } finally {
+    resume.resolve();
+    await f.close();
+  }
+}, 60000);
+
+test.each([false, true])(
+  "failed retry preflight cleans only the unsubmitted run and blocks a delayed request, files=%s",
+  async (hasFiles) => {
+    const f = await fixture();
+    try {
+      const other = await f.paseo.workspaces.create({ source: { kind: "managed_directory" } });
+      let lost!: CoordinatorRequest;
+      await expect(
+        launchTask(f.request, f.paseo, f.validate, async (request) => {
+          lost = request;
+          throw new Error("Request lost");
+        }),
+      ).rejects.toThrow("Request lost");
+      const workspace = f.paseo.workspaces.ref(lost.workspace.id);
+      expect(await workspace.refresh()).not.toBeNull();
+      const file = path.join(lost.workspace.workspaceDirectory, "keep.txt");
+      if (hasFiles) await writeFile(file, "Keep this file");
+      await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
+      const retry = await launchTask(f.request, f.paseo, f.validate, f.create);
+      expect(retry).toMatchObject({
+        retryWithNewIdentity: true,
+        workspaceId: workspace.id,
+        error: expect.stringContaining("Enable Paseo tools"),
+      });
+      if (hasFiles) {
+        expect(await workspace.refresh()).not.toBeNull();
+        expect(await readFile(file, "utf8")).toBe("Keep this file");
+      } else {
+        expect(await workspace.refresh()).toBeNull();
+        await expect(access(lost.workspace.workspaceDirectory)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      }
+      expect(await other.refresh()).not.toBeNull();
+      await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: true } });
+      await expect(f.create(lost)).rejects.toThrow();
+      expect((await f.paseo.agents.list()).entries).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+);
+
+test("withdraws cancellation when a delayed submission wins after the workspace refresh", async () => {
+  const f = await fixture();
+  try {
+    let delayed!: CoordinatorRequest;
+    await expect(
+      launchTask(f.request, f.paseo, f.validate, async (request) => {
+        delayed = request;
+        throw new Error("Request delayed");
+      }),
+    ).rejects.toThrow("Request delayed");
+    const racing = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const workspace = f.paseo.workspaces.ref(input);
+          return {
+            ...workspace,
+            async setMetadata(patch: Parameters<typeof workspace.setMetadata>[0]) {
+              if (patch[CANCELLED_METADATA]) await f.create(delayed);
+              await workspace.setMetadata(patch);
+            },
+          };
+        },
+      },
+    };
+    await expect(
+      launchTask(
+        f.request,
+        racing,
+        async () => {
+          throw new Error("Provider unavailable");
+        },
+        f.create,
+      ),
+    ).rejects.toThrow("Provider unavailable");
+    const snapshot = await f.paseo.workspaces.ref(delayed.workspace.id).refresh();
+    expect(snapshot?.metadata?.[CANCELLED_METADATA]).toBeUndefined();
+    expect((await f.paseo.agents.list()).entries).toHaveLength(1);
+    expect(await f.launch()).toEqual({ agentId: f.request.id, workspaceId: delayed.workspace.id });
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("accepts new host statuses, script descriptors and optional project display fields", async () => {
+  const f = await fixture();
+  try {
+    const result = await launchTask(f.request, f.paseo, f.validate, async (request) => {
+      const workspace = coordinatorWorkspaceSchema.parse({
+        ...request.workspace,
+        status: "new-host-state",
+        scripts: [{ name: "default" }],
+        projectDisplayName: "No project",
+        future: { value: 1 },
+      });
+      expect(workspace.future).toEqual({ value: 1 });
+      return f.create({ ...request, workspace });
+    });
+    expect(result).toHaveProperty("agentId", f.request.id);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("rejects forged Local placement and mismatched host metadata", async () => {
+  const f = await fixture();
+  try {
+    const project = f.request.projects[0]!;
+    const local = await f.paseo.workspaces.create({
+      source: { kind: "directory", path: project.projectRootPath, projectId: project.projectId },
+      metadata: { [RUN_METADATA]: f.request.id },
+    });
+    const other = await f.paseo.workspaces.create({ source: { kind: "managed_directory" } });
+    for (const handle of [local, other]) {
+      const workspace = coordinatorWorkspaceSchema.parse({
+        ...handle.current(),
+        workspaceKind: "directory",
+        projectId: null,
+        metadata: { [RUN_METADATA]: f.request.id },
+      });
+      await expect(f.create({ task: f.request, workspace })).rejects.toThrow(
+        /No project workspace|does not match/,
+      );
+    }
+    expect((await f.paseo.agents.list()).entries).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 60000);
 
 test("rechecks attachment integrity after workspace creation and keeps image bytes off the RPC", async () => {
   const f = await fixture();

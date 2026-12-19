@@ -1,5 +1,13 @@
 # Validation
 
+## Coordination between retry and cleanup — 2026-12-19
+
+On stock Paseo 0.22.0, a test held coordinator creation before agent registration while preflight and final validation failed on separate retries. The original workspace survived and the retries recovered the same agent. Other tests dropped a request before submission, failed retry validation and verified that cleanup removed the empty directory or preserved a file. Delayed requests could not start a coordinator after cancellation. A separate test submitted the coordinator between the workspace refresh and cancellation and verified that the client withdrew cancellation.
+
+The daemon rejected a forged Local workspace with matching run metadata and a No project workspace with different host metadata. A synthetic descriptor with an unfamiliar status, a default script and additional display data passed through to creation. This checks compatibility with added fields on the pinned host. It does not certify a later Paseo release.
+
+With Node 22.24.0, typecheck, lint, formatting and the 39-file package dry run passed. The isolated installation passed 31 unit tests, 31 compatibility tests in the full run (79.31 seconds) and the additional cancellation race in a focused run. All seven Chromium tests passed (44.4 seconds). The 20 MiB image check still delivered all eight inputs. With the full workspace descriptor, the serialized coordinator RPC request measured 2,176 bytes and its result 87 bytes. Tests used local adapters and temporary data. No paid provider, native device or live relay was used.
+
 ## No project retry, attachment and cleanup checks — 2026-12-19
 
 The review revision uses the app SDK for workspace creation and the server SDK for coordinator creation. On stock Paseo 0.22.0, the server connection receives a null agent from a directory lookup for a No project parent. Unit tests cover both a null result and a rejected lookup, with a redacted warning if the timeline lookup also fails.

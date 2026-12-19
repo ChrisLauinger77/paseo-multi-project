@@ -117,36 +117,34 @@ export const validateLaunchRpc = defineRpc({
   input: launchSchema,
   output: z.object({}),
 });
+export function deriveTitle(task: string) {
+  return task.trim().split(/\r?\n/)[0]!.replace(/\s+/g, " ").slice(0, 60);
+}
+
 export const RUN_METADATA = "multi-project.run";
-// Carry the app's newly created directory descriptor to workspaces.ref() on
-// the server. Strip optional runtime details and reject other workspace kinds.
-export const coordinatorWorkspaceSchema = z.object({
+export const SUBMISSION_PREFIX = "multi-project.submission.";
+export const CANCELLED_METADATA = "multi-project.cancelled";
+// Pass the SDK snapshot through unchanged. Validate only placement, the
+// directory used by workspace.agents.create(), and our own metadata.
+export const coordinatorWorkspaceSchema = z.looseObject({
   id: z.string().min(1),
   workspaceDirectory: z.string().min(1),
   workspaceKind: z.literal("directory"),
   projectId: z.null(),
-  projectDisplayName: z.null(),
-  projectRootPath: z.null(),
-  projectKind: z.null(),
-  archivingAt: z.null(),
-  name: z.string(),
-  title: z.string(),
-  metadata: z.object({ [RUN_METADATA]: z.uuid() }),
-  status: z.enum(["running", "needs_input", "attention", "failed", "waiting", "done"]),
-  statusEnteredAt: z.string().nullable(),
-  activityAt: z.string().nullable(),
-  scripts: z.array(z.never()),
+  metadata: z.looseObject({ [RUN_METADATA]: z.uuid() }),
 });
 export const coordinatorRpc = defineRpc({
   name: "tasks.coordinator",
   input: z.object({ task: launchSchema, workspace: coordinatorWorkspaceSchema }),
   output: z.union([
     z.object({ agentId: z.string(), workspaceId: z.string() }),
+    z.object({ validationError: z.string(), workspaceId: z.string() }),
     z.object({ error: z.string(), workspaceId: z.string(), retryWithNewIdentity: z.literal(true) }),
   ]),
 });
 export type CoordinatorRequest = z.infer<typeof coordinatorRpc.input>;
-export type TaskLaunchResult = z.infer<typeof coordinatorRpc.output>;
+export type CoordinatorResult = z.infer<typeof coordinatorRpc.output>;
+export type TaskLaunchResult = Exclude<CoordinatorResult, { validationError: string }>;
 export const featuresRpc = defineRpc({
   name: "features.read",
   input: z.object({ config: agentConfigSchema, cwd: z.string().optional() }),

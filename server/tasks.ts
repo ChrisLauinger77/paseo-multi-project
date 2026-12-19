@@ -1,11 +1,15 @@
+import { randomUUID } from "node:crypto";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import {
   TASK_LABEL,
+  deriveTitle,
   PLUGIN_LABEL,
   INPUT_LABEL,
   RUN_METADATA,
+  SUBMISSION_PREFIX,
+  CANCELLED_METADATA,
   type CoordinatorRequest,
-  type TaskLaunchResult,
+  type CoordinatorResult,
   DISCOVERY_TOOL,
   ATTACHMENTS_TOOL,
   launchSchema,
@@ -59,25 +63,62 @@ export async function validateLaunch(
   return {};
 }
 
+async function coordinatorWorkspace(
+  snapshot: CoordinatorRequest["workspace"],
+  runId: string,
+  paseo: PluginHandlerContext["paseo"],
+) {
+  if (snapshot.metadata[RUN_METADATA] !== runId)
+    throw new Error("Workspace does not match this launch.");
+  // The server connection on 0.22 omits No project workspaces. Reject
+  // project placements it can see before accepting an app-supplied snapshot.
+  const current = await paseo.workspaces.ref(snapshot.id).refresh();
+  if (
+    current &&
+    (current.projectId !== null ||
+      current.workspaceKind !== "directory" ||
+      current.metadata?.[RUN_METADATA] !== runId)
+  )
+    throw new Error("Expected this launch's No project workspace.");
+  // The SDK expects its entire snapshot, including opaque host fields that
+  // the RPC passes through. Only the ID and directory are used for placement.
+  type Workspace = NonNullable<typeof current>;
+  const workspace = paseo.workspaces.ref(current ?? (snapshot as unknown as Workspace));
+  // An empty patch returns the daemon's metadata even for hidden workspaces.
+  await workspace.setMetadata({});
+  if (workspace.current()?.metadata?.[RUN_METADATA] !== runId)
+    throw new Error("Workspace does not match this launch.");
+  return workspace;
+}
+
 export async function createCoordinator(
   { task, workspace: snapshot }: CoordinatorRequest,
   paseo: PluginHandlerContext["paseo"],
   store: AttachmentStore,
-): Promise<TaskLaunchResult> {
-  if (snapshot.metadata[RUN_METADATA] !== task.id)
-    throw new Error("Workspace does not match this launch.");
-  // The server plugin directory hides No project workspaces, but the SDK accepts
-  // an existing snapshot. Paseo resolves the active workspace by ID at creation.
-  const workspace = paseo.workspaces.ref(snapshot);
-  const title = snapshot.title;
+): Promise<CoordinatorResult> {
+  const workspace = await coordinatorWorkspace(snapshot, task.id, paseo);
+  // Each invocation owns one key. A failed recheck must never clear a
+  // concurrent submission. The merged patch also fences out late requests.
+  const submission = SUBMISSION_PREFIX + randomUUID();
+  await workspace.setMetadata({ [submission]: true });
+  const metadata = workspace.current()?.metadata;
+  if (
+    metadata?.[RUN_METADATA] !== task.id ||
+    metadata[submission] !== true ||
+    metadata[CANCELLED_METADATA]
+  ) {
+    await workspace.setMetadata({ [submission]: null });
+    throw new Error("Workspace unavailable for coordinator creation.");
+  }
+  const title = deriveTitle(task.task);
   let checked;
   try {
     checked = await checkLaunch(task, paseo, store);
   } catch (error) {
+    await workspace.setMetadata({ [submission]: null });
     return {
-      error: error instanceof Error ? error.message : String(error),
+      validationError: error instanceof Error ? error.message : String(error),
       workspaceId: workspace.id,
-      retryWithNewIdentity: true,
     };
   }
   const { input, files } = checked;
