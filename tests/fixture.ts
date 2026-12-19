@@ -21,8 +21,10 @@ import { execFileSync } from "node:child_process";
 import {
   coordinatorRpc,
   waitForLaunchRpc,
+  acknowledgeFailureRpc,
   cancelLaunchRpc,
   type CancelRequest,
+  type FailureReceipt,
   type CoordinatorRequest,
   validateLaunchRpc,
   TASK_LABEL,
@@ -237,6 +239,8 @@ export async function fixture(
     };
     const rpc = async (method: string, input: unknown) =>
       driver!.invokePluginRpc("paseo-multi-project", method, input);
+    const acknowledge = async (receipt: FailureReceipt) =>
+      acknowledgeFailureRpc.output.parse(await rpc(acknowledgeFailureRpc.name, receipt));
     const wait = async (input: TaskLaunch) =>
       waitForLaunchRpc.output.parse(await rpc(waitForLaunchRpc.name, input));
     const validate = async (input: TaskLaunch) =>
@@ -246,7 +250,13 @@ export async function fixture(
     const create = async (input: CoordinatorRequest) =>
       coordinatorRpc.output.parse(await rpc(coordinatorRpc.name, input));
     async function launch(input: TaskLaunch = request) {
-      const result = await launchTask(input, paseo, { cancel, validate, create, wait });
+      const result = await launchTask(input, paseo, {
+        cancel,
+        validate,
+        create,
+        wait,
+        acknowledge,
+      });
       if ("pending" in result) throw new Error("Coordinator creation is still pending.");
       if ("retryWithNewIdentity" in result) throw new Error(result.error);
       return result;
@@ -290,6 +300,7 @@ export async function fixture(
       projects,
       request,
       launch,
+      acknowledge,
       wait,
       cancel,
       validate,

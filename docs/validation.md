@@ -1,5 +1,13 @@
 # Validation
 
+## Delivery margin and failure acknowledgement — 2026-12-19
+
+This revision supersedes the earlier background error and exception delivery behavior. A test advanced the server-side clock to one millisecond before the delivery deadline as the metadata write returned. The SDK received zero creation calls. A retry with the same identity succeeded after the clock was restored. With a submission already in flight, a separate test expired the marker and verified that cancellation returned pending without touching the workspace.
+
+A test stopped an attached waiter, edited the draft and then rejected the underlying creation. The stopped waiter sent no receipt. Repeated reads and a duplicate creation request returned the same failure until the current form displayed it. The test checked that only one preparation, validation and submission occurred, and that replaying the old receipt left a subsequent failure intact. Unit tests cover connection loss during **Check again** with and without draft changes. The next check used the original task ID and text in both cases. The edited draft received a new ID only after success.
+
+The isolated Node 22.24.0 and Paseo 0.22.0 run passed 35 unit tests, 61 daemon compatibility tests (147.02 seconds) and eight Chromium tests (1.1 minutes). Typecheck, lint, formatting, the 39-file package dry run and packed-source loading passed. A separate local provider check delivered eight images totaling 20 MiB with a 2,176-byte coordinator request. No paid provider, native device or live relay was used.
+
 ## Delivery, retries and plugin shutdown — 2026-12-19
 
 This revision removes the dependency on the workspace notification and limits the unload wait to 750 ms. A test created the workspace with the plugin disabled, enabled it for agent creation and held the legacy directory write until after startup. Another test blocked provider startup and verified that disposal returned within 1.8 seconds even without a local hook acknowledgement. This leaves room within the tested host’s two-second soft shutdown window.

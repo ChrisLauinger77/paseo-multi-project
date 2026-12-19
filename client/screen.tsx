@@ -10,6 +10,7 @@ import {
   cancelLaunchRpc,
   coordinatorRpc,
   waitForLaunchRpc,
+  acknowledgeFailureRpc,
   catalogRpc,
   validateLaunchRpc,
   prepareRpc,
@@ -35,6 +36,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const readCatalog = useRpc(catalogRpc),
     create = useRpc(coordinatorRpc),
     wait = useRpc(waitForLaunchRpc),
+    acknowledge = useRpc(acknowledgeFailureRpc),
     cancel = useRpc(cancelLaunchRpc),
     validate = useRpc(validateLaunchRpc),
     prepare = useRpc(prepareRpc);
@@ -202,7 +204,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
     const result = await form.submit({
       prepare: () => prepare({}),
       launch: (input, keepWaiting) =>
-        launchTask(input, paseo, { cancel, validate, create, wait }, keepWaiting),
+        launchTask(input, paseo, { cancel, validate, create, wait, acknowledge }, keepWaiting),
     });
     if (result) {
       void tasks.refetch();

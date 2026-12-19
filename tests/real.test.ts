@@ -15,6 +15,7 @@ import {
   cancelLaunchRpc,
   coordinatorRpc,
   waitForLaunchRpc,
+  acknowledgeFailureRpc,
   validateLaunchRpc,
   type TaskLaunch,
 } from "../shared/contracts";
@@ -140,6 +141,14 @@ test("real Codex coordinates two temporary projects on stock Paseo", async () =>
       input,
       paseo,
       {
+        acknowledge: async (receipt) =>
+          acknowledgeFailureRpc.output.parse(
+            await driver.invokePluginRpc(
+              "paseo-multi-project",
+              acknowledgeFailureRpc.name,
+              receipt,
+            ),
+          ),
         wait: async (request) =>
           waitForLaunchRpc.output.parse(
             await driver.invokePluginRpc("paseo-multi-project", waitForLaunchRpc.name, request),

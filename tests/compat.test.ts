@@ -464,6 +464,180 @@ test("a missing or delayed workspace hook cannot prevent a No project launch", a
   }
 }, 60000);
 
+test("a slow metadata acknowledgement leaves too little time to submit the coordinator", async () => {
+  const f = await fixture();
+  const launches = coordinatorLaunches(new AttachmentStore(f.attachmentDirectory));
+  const send = vi.fn(async () => {
+    throw new Error("unexpected submission");
+  });
+  const now = vi.spyOn(Date, "now");
+  try {
+    const ws = await f.paseo.workspaces.create({
+      source: { kind: "managed_directory" },
+      metadata: { [RUN_METADATA]: f.request.id },
+    });
+    const workspace = coordinatorWorkspaceSchema.parse(ws.current());
+    const delayed = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const handle = f.paseo.workspaces.ref(input);
+          return {
+            ...handle,
+            agents: { create: send },
+            async setMetadata(patch: Parameters<typeof handle.setMetadata>[0]) {
+              await handle.setMetadata(patch);
+              const marker = patch["multi-project.awaiting-hook"];
+              if (
+                marker &&
+                typeof marker === "object" &&
+                "expiresAt" in marker &&
+                typeof marker.expiresAt === "number"
+              )
+                now.mockReturnValue(marker.expiresAt - 1);
+            },
+          };
+        },
+      },
+    };
+    const submission = { task: f.request, workspace };
+    const failure = await launches.create(submission, delayed);
+    expect(failure).toMatchObject({
+      failureId: expect.any(String),
+      message: expect.stringContaining("not ready in time"),
+    });
+    expect(send).not.toHaveBeenCalled();
+    now.mockRestore();
+    expect((await f.paseo.agents.list()).entries).toEqual([]);
+    if (!("failureId" in failure)) throw new Error("Missing failure ID");
+    launches.acknowledge({ runId: f.request.id, failureId: failure.failureId });
+    expect(await launches.create(submission, f.paseo)).toEqual({
+      agentId: f.request.id,
+      workspaceId: ws.id,
+    });
+  } finally {
+    now.mockRestore();
+    await launches.dispose();
+    await f.close();
+  }
+}, 60000);
+
+test("a stopped waiter cannot consume a transport failure or launch its edited draft", async () => {
+  const f = await fixture();
+  const launches = coordinatorLaunches(new AttachmentStore(f.attachmentDirectory), 250);
+  const release = deferred();
+  const attached = deferred();
+  const form = createTaskForm();
+  form.setTask(f.request.task);
+  form.setConfig(f.request.config);
+  for (const project of f.request.projects) form.toggleProject(project);
+  try {
+    const interrupted = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const ws = f.paseo.workspaces.ref(input);
+          return {
+            ...ws,
+            agents: {
+              async create() {
+                await release.promise;
+                throw new Error("Coordinator connection lost");
+              },
+            },
+          };
+        },
+      },
+    };
+    const prepare = vi.fn(async () => ({ id: f.request.id }));
+    const validate = vi.fn(f.validate);
+    let request!: CoordinatorRequest;
+    const create = vi.fn((submission: CoordinatorRequest) => {
+      request = submission;
+      return launches.create(submission, interrupted);
+    });
+    let displayedAtReceipt: string | null = null;
+    const acknowledge = vi.fn(async (receipt: Parameters<typeof launches.acknowledge>[0]) => {
+      displayedAtReceipt = form.getState().error;
+      return launches.acknowledge(receipt);
+    });
+    let count = 0;
+    const client = {
+      prepare,
+      launch: (input: TaskLaunch, waiting: (waiting?: boolean) => boolean) =>
+        launchTask(
+          input,
+          f.paseo,
+          {
+            validate,
+            create,
+            cancel: f.cancel,
+            acknowledge,
+            async wait(task) {
+              const response = launches.wait(task);
+              if (++count === 2) attached.resolve();
+              return response;
+            },
+          },
+          waiting,
+        ),
+    };
+    const initial = form.submit(client);
+    await attached.promise;
+    form.stopWaiting();
+    form.setTask("Edited local task");
+    // A retry must respect the local submission even when its marker expires.
+    const ws = f.paseo.workspaces.ref(request.workspace.id);
+    await ws.setMetadata({
+      "multi-project.awaiting-hook": {
+        directory: request.workspace.workspaceDirectory,
+        expiresAt: Date.now() - 1,
+      },
+    });
+    expect(
+      await launches.cancel({ runId: request.task.id, workspace: request.workspace }, f.paseo),
+    ).toBe("pending");
+    expect((await ws.refresh())?.metadata?.[CANCELLED_METADATA]).toBeUndefined();
+    release.resolve();
+    expect(await initial).toBeNull();
+    expect(acknowledge).not.toHaveBeenCalled();
+    const failure = await launches.wait(request.task);
+    if (!failure || !("failureId" in failure)) throw new Error("Missing transport failure");
+    // A disconnected reader and a repeated create cannot consume the error.
+    expect(await launches.wait(request.task)).toEqual(failure);
+    expect(await launches.create(request, f.paseo)).toEqual(failure);
+    expect(await form.submit(client)).toBeNull();
+    expect(displayedAtReceipt).toBe("Coordinator connection lost");
+    expect(acknowledge).toHaveBeenCalledExactlyOnceWith({
+      runId: f.request.id,
+      failureId: failure.failureId,
+    });
+    expect(form.getState()).toMatchObject({
+      background: true,
+      task: "Edited local task",
+      error: "Coordinator connection lost",
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(launches.wait(request.task)).toBeNull();
+    // An old acknowledgement must not clear a subsequent failure.
+    const next = await launches.create(request, interrupted);
+    expect(next).toMatchObject({ failureId: expect.any(String) });
+    launches.acknowledge({ runId: f.request.id, failureId: failure.failureId });
+    expect(await launches.wait(request.task)).toEqual(next);
+    // A restarted plugin can safely receive an old receipt over the real RPC.
+    expect(await f.acknowledge({ runId: f.request.id, failureId: failure.failureId })).toEqual({});
+    expect((await f.paseo.agents.list()).entries).toEqual([]);
+  } finally {
+    release.resolve();
+    await launches.dispose();
+    await f.close();
+  }
+}, 60000);
+
 test("a lost submission expires before cleanup on a later failed preflight", async () => {
   const f = await fixture();
   const store = new AttachmentStore(f.attachmentDirectory);
@@ -491,6 +665,8 @@ test("a lost submission expires before cleanup on a later failed preflight", asy
     let submission!: CoordinatorRequest;
     const api = {
       ...f,
+      acknowledge: async (receipt: Parameters<typeof launches.acknowledge>[0]) =>
+        launches.acknowledge(receipt),
       wait: async (task: TaskLaunch) => launches.wait(task),
       create: (input: CoordinatorRequest) => {
         submission = input;
@@ -720,6 +896,7 @@ test("Stop waiting leaves a failure between polls for Check again, even after ed
           {
             validate,
             cancel,
+            acknowledge: async (receipt) => launches.acknowledge(receipt),
             create: (submission) => {
               request = submission;
               return launches.create(submission, f.paseo);

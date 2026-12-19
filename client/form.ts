@@ -140,6 +140,7 @@ export function createTaskForm() {
             canRetry: true,
             error: result.error ?? null,
           });
+          result.acknowledge?.();
           return null;
         }
         if ("retryWithNewIdentity" in result) {
@@ -153,16 +154,15 @@ export function createTaskForm() {
       } catch (error) {
         if (current !== submission) return null;
         const message = error instanceof Error ? error.message : String(error);
-        const currentDraft = JSON.stringify(draftInput(state));
+
         publish({
           pending: false,
           waiting: false,
-          background: false,
-          canRetry: attempt?.fingerprint === currentDraft,
-          error: background
-            ? message +
-              " The original task may still start. Check Recent tasks before starting another."
-            : message,
+          // A failed check says nothing about whether the original task
+          // started. Keep following it even if the draft has changed.
+          background: background || state.waiting,
+          canRetry: attempt?.fingerprint === fingerprint,
+          error: message,
         });
         return null;
       }

@@ -139,6 +139,7 @@ export const coordinatorRpc = defineRpc({
   output: z.union([
     z.object({ agentId: z.string(), workspaceId: z.string() }),
     z.object({ pending: z.literal(true), workspaceId: z.string() }),
+    z.object({ failureId: z.uuid(), message: z.string(), workspaceId: z.string() }),
     z.object({ error: z.string(), workspaceId: z.string(), cancelled: z.literal(true).optional() }),
   ]),
 });
@@ -149,6 +150,12 @@ export const waitForLaunchRpc = defineRpc({
   input: launchSchema,
   output: coordinatorRpc.output.nullable(),
 });
+export const acknowledgeFailureRpc = defineRpc({
+  name: "tasks.acknowledge",
+  input: z.object({ runId: z.uuid(), failureId: z.uuid() }),
+  output: z.object({}),
+});
+export type FailureReceipt = z.infer<typeof acknowledgeFailureRpc.input>;
 export const cancelLaunchRpc = defineRpc({
   name: "tasks.cancel",
   // Without a unique workspace, check registration only.
@@ -159,7 +166,7 @@ export type CancelRequest = z.infer<typeof cancelLaunchRpc.input>;
 export type CancelResult = z.infer<typeof cancelLaunchRpc.output>;
 export type TaskLaunchResult =
   | Extract<CoordinatorResult, { agentId: string }>
-  | { pending: true; workspaceId: string | null; error?: string }
+  | { pending: true; workspaceId: string | null; error?: string; acknowledge?: () => void }
   | { error: string; workspaceId: string | null; retryWithNewIdentity: true };
 export const featuresRpc = defineRpc({
   name: "features.read",

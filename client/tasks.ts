@@ -12,6 +12,7 @@ import {
   type CancelRequest,
   type CancelResult,
   type CoordinatorResult,
+  type FailureReceipt,
   deriveTitle,
   coordinatorWorkspaceSchema,
   type CoordinatorRequest,
@@ -138,6 +139,7 @@ interface LaunchApi {
   create(input: CoordinatorRequest): Promise<CoordinatorResult>;
   wait(input: TaskLaunch): Promise<CoordinatorResult | null>;
   cancel: CancelLaunch;
+  acknowledge(receipt: FailureReceipt): Promise<unknown>;
 }
 
 // The app can see No project workspaces and agents on Paseo 0.22. The
@@ -190,6 +192,17 @@ export async function launchTask(
     if (!keepWaiting(Boolean(next && "pending" in next))) return result;
     if (!next) return (await findCoordinator(input, paseo)) ?? result;
     result = next;
+  }
+  if ("failureId" in result) {
+    // Only the current submission may acknowledge the specific failure
+    // it received. Lost acknowledgements leave it available on retry.
+    const { workspaceId, failureId, message } = result;
+    const acknowledge = () => {
+      void api.acknowledge({ runId: input.id, failureId }).catch(() => {});
+    };
+    if (keepWaiting) return { pending: true, workspaceId, error: message, acknowledge };
+    acknowledge();
+    throw new Error(message);
   }
   if ("error" in result)
     return cancelLaunch(
