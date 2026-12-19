@@ -1,5 +1,16 @@
 # Validation
 
+## Retaining uncertain submissions and discarding retries — 2026-12-19
+
+This revision replaces the delivery deadline and indefinite failure cache described in the earlier runs below. Elapsed time can prevent submission. It cannot establish that an outstanding request was lost.
+
+- Advancing the clock by 16 seconds as the marker write returned produced zero creation calls. The test checked that the marker was cleared, the app archived the empty workspace, the directory disappeared and a delayed request was rejected. The same form then started successfully with fresh agent and workspace IDs.
+- The daemon test delayed an SDK request carrying eight images totaling 20 MiB, disposed the caller and reloaded the plugin. A failed validation during the delay left the workspace intact. Releasing the request delivered the full payload to the local provider. A retry recovered the one coordinator in that workspace. A separate lost-request test checked that even an expired legacy marker survived reload and prevented cleanup.
+- A simulated disconnect with no acknowledgement left the error readable at 29 minutes. At 30 minutes it had expired. A burst of 129 failures evicted the oldest entry. An outstanding error receipt did not prevent the server from checking delivery.
+- A form test repeated a failed **Check again** after a draft edit. Only **Discard original launch** released the draft for a fresh ID. Chromium verified that discarding kept the edited prompt and that the original coordinator could finish starting.
+
+Node 22.24.0 with isolated stock Paseo 0.22.0 passed 36 unit tests, 63 daemon compatibility tests (154.55 seconds) and nine Chromium tests (1.2 minutes). Typecheck, lint, formatting, the 39-file package dry run and packed-source loading passed. A separate local test sent 20 MiB of image data with a 2,176-byte coordinator RPC request. The reload test delayed the SDK call locally. This run used no live relay, native device or paid provider.
+
 ## Delivery margin and failure acknowledgement — 2026-12-19
 
 This revision supersedes the earlier background error and exception delivery behavior. A test advanced the server-side clock to one millisecond before the delivery deadline as the metadata write returned. The SDK received zero creation calls. A retry with the same identity succeeded after the clock was restored. With a submission already in flight, a separate test expired the marker and verified that cancellation returned pending without touching the workspace.

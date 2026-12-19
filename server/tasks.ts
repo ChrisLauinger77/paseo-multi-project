@@ -32,14 +32,13 @@ type Paseo = PluginHandlerContext["paseo"];
 type Workspace = Awaited<ReturnType<Paseo["workspaces"]["list"]>>["entries"][number];
 const LEGACY_REGISTRATION = "multi-project.registration-started";
 const IN_TRANSIT = "multi-project.awaiting-hook";
-// Covers delivery to the daemon only. Registration and provider startup
-// must be checked separately, regardless of how old the handoff is.
-const DELIVERY_WINDOW_MS = 30_000;
+// The write budget only decides whether to submit. A missing delivery
+// acknowledgement protects the workspace across reloads, regardless of age.
+const MARKER_WRITE_BUDGET_MS = 15_000;
 const UNLOAD_WAIT_MS = 750;
-const handoff = z.object({ directory: z.string(), expiresAt: z.number() });
-function deliveryWindow(directory: string) {
-  return { directory, expiresAt: Date.now() + DELIVERY_WINDOW_MS };
-}
+const MAX_BUFFERED_RESULTS = 128;
+const FAILURE_RETENTION_MS = 30 * 60_000;
+const handoff = z.object({ directory: z.string() });
 
 const claim = z.object({ runId: z.uuid(), directory: z.string() });
 
@@ -192,11 +191,9 @@ export async function createCoordinator(
     ...input.config,
     provider: `${input.config.provider}/${input.config.model}`,
   };
-  let receivedFailure = false;
   let failedBeforeRegistration = false;
   const options: Parameters<typeof workspace.agents.create>[0] = {
     onEvent: (snapshot) => {
-      receivedFailure = snapshot.phase === "failed";
       failedBeforeRegistration =
         snapshot.phase === "failed" &&
         snapshot.outcomeUnknown === false &&
@@ -223,38 +220,33 @@ export async function createCoordinator(
       attachments,
     }),
   };
-  const delivery = deliveryWindow(snapshot.workspaceDirectory);
-  await workspace.setMetadata({ [IN_TRANSIT]: delivery });
+  const submitBy = Date.now() + MARKER_WRITE_BUDGET_MS;
+  const directory = snapshot.workspaceDirectory;
+  await workspace.setMetadata({ [IN_TRANSIT]: { directory } });
   const current = workspace.current()?.metadata;
-  if (lifetime?.aborted || current?.[RUN_METADATA] !== task.id || current[CANCELLED_METADATA]) {
-    if (!initial?.[IN_TRANSIT]) await workspace.setMetadata({ [IN_TRANSIT]: null });
+  const changed =
+    current?.[RUN_METADATA] !== task.id ||
+    current[CANCELLED_METADATA] ||
+    handoff.safeParse(current[IN_TRANSIT]).data?.directory !== directory;
+  if (lifetime?.aborted || changed || Date.now() > submitBy) {
+    // Nothing was sent. Never erase protection from an earlier attempt.
+    if (!initial?.[IN_TRANSIT] && current?.[RUN_METADATA] === task.id)
+      await workspace.setMetadata({ [IN_TRANSIT]: null });
     lifetime?.throwIfAborted();
     return {
       workspaceId: workspace.id,
-      error: "This launch was cancelled or the workspace changed.",
+      error: changed
+        ? "This launch was cancelled or the workspace changed."
+        : "The workspace was not ready in time.",
     };
   }
-  // Leave at least half the delivery window for the request itself.
-  const recorded = handoff.safeParse(current[IN_TRANSIT]);
-  if (
-    !recorded.success ||
-    recorded.data.directory !== delivery.directory ||
-    recorded.data.expiresAt !== delivery.expiresAt ||
-    delivery.expiresAt - Date.now() < DELIVERY_WINDOW_MS / 2
-  )
-    throw new Error("The workspace was not ready in time. Retry this task.");
   try {
     const creation = workspace.agents.create(options);
     submitted?.(creation);
     const coordinator = await creation;
     return { agentId: coordinator.id, workspaceId: workspace.id };
   } catch (error) {
-    if (!failedBeforeRegistration) {
-      // A failure event confirms delivery even if it cannot tell us whether
-      // the agent registered. A broken connection alone proves neither.
-      if (receivedFailure) await workspace.setMetadata({ [IN_TRANSIT]: null }).catch(() => {});
-      throw error;
-    }
+    if (!failedBeforeRegistration) throw error;
     // The app confirms cancellation independently before cleanup. Preserve
     // the provider error even when this first write loses its reply.
     const failure = {
@@ -300,13 +292,24 @@ async function cancelCoordinator(
   paseo: Paseo,
 ): Promise<CancelResult> {
   let workspace;
+  let awaitingDelivery = false;
   if (snapshot) {
     try {
       workspace = await coordinatorWorkspace(snapshot, runId, paseo);
-      await workspace.setMetadata({ [CANCELLED_METADATA]: true, [LEGACY_REGISTRATION]: null });
-      const metadata = workspace.current()?.metadata;
-      if (metadata?.[RUN_METADATA] !== runId || metadata[CANCELLED_METADATA] !== true)
-        throw new Error("Launch cancellation was not confirmed.");
+      // Never interrupt an unacknowledged submission, even when the
+      // previous plugin instance wrote a deadline that has since passed.
+      awaitingDelivery = Boolean(workspace.current()?.metadata?.[IN_TRANSIT]);
+      if (!awaitingDelivery) {
+        await workspace.setMetadata({ [CANCELLED_METADATA]: true, [LEGACY_REGISTRATION]: null });
+        const metadata = workspace.current()?.metadata;
+        if (metadata?.[RUN_METADATA] !== runId || metadata[CANCELLED_METADATA] !== true)
+          throw new Error("Launch cancellation was not confirmed.");
+        if (metadata[IN_TRANSIT]) {
+          // A send started between the read and the cancellation write.
+          await workspace.setMetadata({ [CANCELLED_METADATA]: null });
+          awaitingDelivery = true;
+        }
+      }
     } catch (error) {
       if (!missing(error, "Workspace", snapshot.id)) throw error;
       workspace = undefined;
@@ -320,37 +323,14 @@ async function cancelCoordinator(
   } catch (error) {
     if (!missing(error, "Agent", runId)) throw error;
     if (!workspace) return "gone";
-    // A request could still be between the server and the hook, or the
-    // hook may have been closed by the host. Protect the delivery window.
-    if (workspace.current()?.metadata?.[IN_TRANSIT]) {
-      // The hook can acknowledge (and reject) the request while the agent
-      // check waits. Re-read before deciding to leave the workspace alone.
-      await workspace.setMetadata({});
-      const marker = workspace.current()?.metadata?.[IN_TRANSIT];
-      // Older versions wrote true. Give that handoff one bounded window
-      // from its first observation rather than treating it as live forever.
-      const legacy =
-        marker === true && snapshot ? deliveryWindow(snapshot.workspaceDirectory) : undefined;
-      const delivery = legacy ?? handoff.safeParse(marker).data;
-      if (delivery && delivery.expiresAt > Date.now()) {
-        await workspace.setMetadata({
-          [CANCELLED_METADATA]: null,
-          ...(legacy ? { [IN_TRANSIT]: legacy } : {}),
-        });
-        return "retained";
-      }
-    }
+    if (awaitingDelivery) return "retained";
     // Independently confirm absence. On this host a command listing for an
     // absent agent waits for registration before reporting a missing session.
     // Never invoke a command or supply a draft configuration.
     const session = await paseo.agents.ref(runId).commands();
     if (!session.error || !missing(new Error(session.error), "Agent", runId)) {
       if (!(await paseo.agents.ref(runId).timeline.refetch({ limit: 1 })).agent) throw error;
-    } else {
-      if (workspace.current()?.metadata?.[IN_TRANSIT])
-        await workspace.setMetadata({ [IN_TRANSIT]: null });
-      return "cancelled";
-    }
+    } else return "cancelled";
   }
   if (workspace) {
     try {
@@ -419,7 +399,7 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
     {
       task: string;
       result: CoordinatorResult;
-      expiry?: ReturnType<typeof setTimeout>;
+      expiry: ReturnType<typeof setTimeout>;
     }
   >();
   function forget(id: string) {
@@ -485,10 +465,14 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
         })
         .then((result) => {
           if (!lifetime.signal.aborted) {
-            // A listener can detach or lose its connection at any time. Only
-            // an acknowledgement for this exact exception proves receipt.
-            const expiry =
-              "failureId" in result ? undefined : setTimeout(() => forget(id), 120_000);
+            // This cache bridges polls. Eviction never makes a directory
+            // eligible for cleanup or changes either daemon creation key.
+            if (finished.size >= MAX_BUFFERED_RESULTS) {
+              const oldest = finished.keys().next().value;
+              if (oldest) forget(oldest);
+            }
+            const ttl = "failureId" in result ? FAILURE_RETENTION_MS : 120_000;
+            const expiry = setTimeout(() => forget(id), ttl);
             finished.set(id, { task: fingerprint, result, expiry });
           }
           return result;
@@ -511,8 +495,7 @@ export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
         return "pending";
       if (current) return current.workspaceId === workspace?.id ? current.call.wait() : "pending";
       const cached = finished.get(runId);
-      if (cached && "failureId" in cached.result) return "pending";
-      forget(runId);
+      if (cached && !("failureId" in cached.result)) forget(runId);
       const call = sharedOperation<CancelResult>(
         cancelCoordinator(request, paseo),
         "pending",

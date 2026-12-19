@@ -367,10 +367,23 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
         </Pressable>
       ) : null}
       {state.background ? (
-        <Text style={styles.muted}>
-          Startup may still finish. Check again follows the original task. Your edits stay in the
-          form.
-        </Text>
+        <View style={styles.group}>
+          <Text style={styles.muted}>
+            Startup may still finish. Check again follows the original task. Your edits stay in the
+            form.
+          </Text>
+          {!state.pending ? (
+            <View>
+              <Text style={styles.muted}>
+                Discarding keeps your draft. It won’t stop the original task or remove its
+                workspace. Check Recent tasks before starting another.
+              </Text>
+              <Pressable accessibilityRole="button" onPress={form.discardOriginal}>
+                <Text style={styles.link}>Discard original launch</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
       ) : null}
       {state.result ? (
         <Pressable onPress={() => navigation?.openAgent({ agentId: state.result!.agentId })}>

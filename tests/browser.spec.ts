@@ -973,32 +973,36 @@ function findRpc(value: unknown): BrowserRpc | undefined {
   }
 }
 
+async function editWhileStarting(page: Page, f: Awaited<ReturnType<typeof fixture>>) {
+  f.startup.hold = true;
+  const serverId = f.daemon.daemon.getServerId();
+  const endpoint = "127.0.0.1:" + f.daemon.port;
+  const url = "http://" + endpoint + "/h/" + serverId + "/plugin/paseo-multi-project/surface/tasks";
+  await configureBrowserHost(page, serverId, endpoint);
+  await openPluginScreen(page, url, "multi-project-screen");
+  await page.getByTestId("multi-project-prompt").fill("Wait for a slow provider");
+  await page.getByRole("combobox", { name: "Provider", exact: true }).selectOption("codex");
+  await page.getByTestId("multi-project-target-" + f.request.projects[0]!.projectId).click();
+  const launch = page.getByTestId("multi-project-launch");
+  await launch.click();
+  await f.startup.entered.promise;
+  const started = Date.now();
+  const stop = page.getByRole("button", { name: "Stop waiting" });
+  await stop.click();
+  await expect(launch).toHaveText("Check again");
+  await expect(page.getByTestId("multi-project-prompt")).toBeEditable();
+  await page.getByTestId("multi-project-prompt").fill("A different draft");
+  await expect(page.getByText(/Startup may still finish/)).toBeVisible();
+  await expect(launch).toHaveText("Check again");
+  return { launch, stop, url, started };
+}
+
 test("slow provider startup can be left in the background and rejoined without a second launch", async ({
   page,
 }) => {
   const f = await fixture();
-  f.startup.hold = true;
   try {
-    const serverId = f.daemon.daemon.getServerId();
-    const endpoint = "127.0.0.1:" + f.daemon.port;
-    const url =
-      "http://" + endpoint + "/h/" + serverId + "/plugin/paseo-multi-project/surface/tasks";
-    await configureBrowserHost(page, serverId, endpoint);
-    await openPluginScreen(page, url, "multi-project-screen");
-    await page.getByTestId("multi-project-prompt").fill("Wait for a slow provider");
-    await page.getByRole("combobox", { name: "Provider", exact: true }).selectOption("codex");
-    await page.getByTestId("multi-project-target-" + f.request.projects[0]!.projectId).click();
-    const launch = page.getByTestId("multi-project-launch");
-    await launch.click();
-    await f.startup.entered.promise;
-    const started = Date.now();
-    const stop = page.getByRole("button", { name: "Stop waiting" });
-    await stop.click();
-    await expect(launch).toHaveText("Check again");
-    await expect(page.getByTestId("multi-project-prompt")).toBeEditable();
-    await page.getByTestId("multi-project-prompt").fill("A different draft");
-    await expect(page.getByText(/Startup may still finish/)).toBeVisible();
-    await expect(launch).toHaveText("Check again");
+    const { launch, stop, url, started } = await editWhileStarting(page, f);
     await launch.click();
     await expect(stop).toBeVisible();
     // Keep the real provider blocked past the original 15 second cutoff.
@@ -1010,6 +1014,26 @@ test("slow provider startup can be left in the background and rejoined without a
     expect(f.launches.filter((l) => l.context?.agentId)).toHaveLength(1);
     expect((await f.paseo.agents.list()).entries).toHaveLength(1);
   } finally {
+    f.startup.release.resolve();
+    await f.close();
+  }
+});
+
+test("discard keeps edits and leaves the original coordinator running", async ({ page }) => {
+  const f = await fixture();
+  try {
+    const { launch, url } = await editWhileStarting(page, f);
+    await expect(page.getByText(/won’t stop the original task/)).toBeVisible();
+    await page.getByRole("button", { name: "Discard original launch" }).click();
+    await expect(launch).toHaveText("Start task");
+    await expect(page.getByTestId("multi-project-prompt")).toHaveValue("A different draft");
+    await expect(page.getByText(/Startup may still finish/)).toHaveCount(0);
+    f.startup.release.resolve();
+    await expect.poll(async () => (await f.paseo.agents.list()).entries.length).toBe(1);
+    expect(f.launches.filter((l) => l.context?.agentId)).toHaveLength(1);
+    await expect(page).toHaveURL(url);
+  } finally {
+    f.startup.release.resolve();
     await f.close();
   }
 });

@@ -278,3 +278,39 @@ it.each([false, true])(
     }
   },
 );
+
+it("releases the edited draft only on explicit discard after repeated failures", async () => {
+  const form = ready();
+  let ids = 0;
+  const requests: string[] = [];
+  const client = {
+    prepare: async () => ({ id: String(++ids) }),
+    launch: async ({ id, task }: { id: string; task: string }) => {
+      requests.push(id + " " + task);
+      if (requests.length === 1)
+        return { pending: true as const, workspaceId: "one", error: "Lost reply" };
+      if (id === "1") throw new Error("Connection lost");
+      return { agentId: id, workspaceId: "two" };
+    },
+  };
+  await form.submit(client);
+  form.setTask("Edited");
+  for (let i = 0; i < 2; i++) {
+    await form.submit(client);
+    expect(form.getState()).toMatchObject({
+      background: true,
+      error: "Connection lost",
+      task: "Edited",
+    });
+  }
+  expect(requests).toEqual(Array(3).fill("1 Update tests"));
+  form.discardOriginal();
+  expect(form.getState()).toMatchObject({
+    background: false,
+    error: null,
+    canRetry: false,
+    task: "Edited",
+  });
+  expect(await form.submit(client)).toEqual({ agentId: "2", workspaceId: "two" });
+  expect(requests[3]).toBe("2 Edited");
+});

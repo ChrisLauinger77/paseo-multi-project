@@ -102,6 +102,13 @@ export function createTaskForm() {
       submission++;
       publish({ pending: false, waiting: false, background: true, canRetry: true });
     },
+    discardOriginal() {
+      if (state.pending || !state.background) return;
+      // This only forgets the local retry. Paseo may still finish the run.
+      submission++;
+      attempt = undefined;
+      publish({ background: false, canRetry: false, error: null });
+    },
     async submit(client: {
       prepare(): Promise<{ id: string }>;
       launch(
