@@ -67,9 +67,9 @@ The coordinator uses Paseo tools to prepare targets and start children; it does 
 
 A failed launch keeps the input and attachment references. For an uncertain outcome, select **Retry task** without changing the form. The plugin checks for the original coordinator before revalidating the request, even if the provider catalog is offline. If you reload or edit the task first, check Recent tasks for an existing coordinator before starting again.
 
-If startup is slow, the plugin waits up to 15 seconds per coordinator creation or cancellation call. A pending result keeps the original identity and workspace. The provider can still finish starting. Select **Retry task** with the same input to recover the coordinator or check again. A timeout alone never causes cleanup.
+During slow startup the form keeps checking the same launch and opens the coordinator when it is ready. **Stop waiting** returns control to you. The provider can still finish in the background. Select **Check again** without editing the form to rejoin the launch. If a provider never finishes starting, you can leave the screen and check Recent tasks later.
 
-After cancellation or a confirmed failure before registration, the plugin tries to archive the empty No project workspace. Files and agents, including archived agents, prevent removal. If the workspace was already archived, the plugin checks for an outstanding coordinator before letting you start again. **Start task** uses a fresh identity once the plugin confirms the previous launch cannot continue.
+After cancellation or a confirmed failure before registration, the plugin tries to archive the empty No project workspace. Files and agents, including archived agents, prevent removal. If startup began but the result is uncertain, the plugin keeps the workspace for a retry. If several workspaces match, it leaves all of them in place and shows a warning. Check Recent tasks and the workspace contents before removing any leftover workspace through Paseo.
 
 ## Existing fork users
 

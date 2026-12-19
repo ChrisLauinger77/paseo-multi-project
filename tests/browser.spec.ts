@@ -972,3 +972,41 @@ function findRpc(value: unknown): BrowserRpc | undefined {
     if (rpc) return rpc;
   }
 }
+
+test("slow provider startup can be left in the background and rejoined without a second launch", async ({
+  page,
+}) => {
+  const f = await fixture();
+  f.startup.hold = true;
+  try {
+    const serverId = f.daemon.daemon.getServerId();
+    const endpoint = "127.0.0.1:" + f.daemon.port;
+    const url =
+      "http://" + endpoint + "/h/" + serverId + "/plugin/paseo-multi-project/surface/tasks";
+    await configureBrowserHost(page, serverId, endpoint);
+    await openPluginScreen(page, url, "multi-project-screen");
+    await page.getByTestId("multi-project-prompt").fill("Wait for a slow provider");
+    await page.getByRole("combobox", { name: "Provider", exact: true }).selectOption("codex");
+    await page.getByTestId("multi-project-target-" + f.request.projects[0]!.projectId).click();
+    const launch = page.getByTestId("multi-project-launch");
+    await launch.click();
+    await f.startup.entered.promise;
+    const started = Date.now();
+    const stop = page.getByRole("button", { name: "Stop waiting" });
+    await stop.click();
+    await expect(launch).toHaveText("Check again");
+    await expect(page.getByTestId("multi-project-prompt")).toBeEditable();
+    await launch.click();
+    await expect(stop).toBeVisible();
+    // Keep the real provider blocked past the original 15 second cutoff.
+    await expect.poll(() => Date.now() - started, { timeout: 21000 }).toBeGreaterThan(15000);
+    await expect(page.getByTestId("multi-project-error")).toHaveCount(0);
+    await expect(launch).toHaveText("Starting coordinator…");
+    f.startup.release.resolve();
+    await expect(page).not.toHaveURL(url);
+    expect(f.launches.filter((l) => l.context?.agentId)).toHaveLength(1);
+    expect((await f.paseo.agents.list()).entries).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});

@@ -7,6 +7,7 @@ import {
   prepareRpc,
   validateLaunchRpc,
   coordinatorRpc,
+  waitForLaunchRpc,
   cancelLaunchRpc,
   featuresRpc,
 } from "./shared/contracts";
@@ -26,6 +27,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(featuresRpc, (input, { paseo }) => readFeatures(input, paseo));
   server.handle(validateLaunchRpc, (input, { paseo }) => validateLaunch(input, paseo, attachments));
   const launches = coordinatorLaunches(attachments);
+  server.handle(waitForLaunchRpc, (input) => launches.wait(input));
   server.handle(coordinatorRpc, (input, { paseo }) => launches.create(input, paseo));
   server.handle(cancelLaunchRpc, (input, { paseo }) => launches.cancel(input, paseo));
   const removeCreate = server.addHook("agent.create.before", verifyCoordinatorDirectory);

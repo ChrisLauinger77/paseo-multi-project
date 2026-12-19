@@ -9,6 +9,7 @@ import { launchTask, listTasks } from "./tasks";
 import {
   cancelLaunchRpc,
   coordinatorRpc,
+  waitForLaunchRpc,
   catalogRpc,
   validateLaunchRpc,
   prepareRpc,
@@ -29,9 +30,11 @@ import { createTaskRefresh } from "./task-refresh";
 export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const [form] = useState(createTaskForm);
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
+  useEffect(() => form.stopWaiting, [form]);
   const defaults = useSettings(agentDefaults);
   const readCatalog = useRpc(catalogRpc),
     create = useRpc(coordinatorRpc),
+    wait = useRpc(waitForLaunchRpc),
     cancel = useRpc(cancelLaunchRpc),
     validate = useRpc(validateLaunchRpc),
     prepare = useRpc(prepareRpc);
@@ -197,7 +200,8 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   async function submit() {
     const result = await form.submit({
       prepare: () => prepare({}),
-      launch: (input) => launchTask(input, paseo, { cancel, validate, create }),
+      launch: (input, keepWaiting) =>
+        launchTask(input, paseo, { cancel, validate, create, wait }, keepWaiting),
     });
     if (result) {
       void tasks.refetch();
@@ -345,9 +349,25 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
         style={[styles.button, !canSubmit && styles.disabled]}
       >
         <Text style={styles.buttonText}>
-          {state.pending ? "Starting coordinator…" : state.canRetry ? "Retry task" : "Start task"}
+          {state.pending
+            ? "Starting coordinator…"
+            : state.background
+              ? "Check again"
+              : state.canRetry
+                ? "Retry task"
+                : "Start task"}
         </Text>
       </Pressable>
+      {state.waiting ? (
+        <Pressable accessibilityRole="button" onPress={form.stopWaiting}>
+          <Text style={styles.link}>Stop waiting</Text>
+        </Pressable>
+      ) : null}
+      {state.background ? (
+        <Text style={styles.muted}>
+          Startup may still finish. Check Recent tasks before starting another task.
+        </Text>
+      ) : null}
       {state.result ? (
         <Pressable onPress={() => navigation?.openAgent({ agentId: state.result!.agentId })}>
           <Text style={styles.link}>Open created coordinator</Text>

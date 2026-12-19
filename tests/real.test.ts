@@ -14,6 +14,7 @@ import { DaemonClient } from "../node_modules/@getpaseo/server/dist/server/serve
 import {
   cancelLaunchRpc,
   coordinatorRpc,
+  waitForLaunchRpc,
   validateLaunchRpc,
   type TaskLaunch,
 } from "../shared/contracts";
@@ -135,20 +136,30 @@ test("real Codex coordinates two temporary projects on stock Paseo", async () =>
           .catch(reject);
       });
     });
-    const launching = launchTask(input, paseo, {
-      cancel: async (request) =>
-        cancelLaunchRpc.output.parse(
-          await driver.invokePluginRpc("paseo-multi-project", cancelLaunchRpc.name, request),
-        ),
-      validate: async (request) =>
-        validateLaunchRpc.output.parse(
-          await driver.invokePluginRpc("paseo-multi-project", validateLaunchRpc.name, request),
-        ),
-      create: async (request) =>
-        coordinatorRpc.output.parse(
-          await driver.invokePluginRpc("paseo-multi-project", coordinatorRpc.name, request),
-        ),
-    }).then((launched) => {
+    const launching = launchTask(
+      input,
+      paseo,
+      {
+        wait: async (request) =>
+          waitForLaunchRpc.output.parse(
+            await driver.invokePluginRpc("paseo-multi-project", waitForLaunchRpc.name, request),
+          ),
+        cancel: async (request) =>
+          cancelLaunchRpc.output.parse(
+            await driver.invokePluginRpc("paseo-multi-project", cancelLaunchRpc.name, request),
+          ),
+        validate: async (request) =>
+          validateLaunchRpc.output.parse(
+            await driver.invokePluginRpc("paseo-multi-project", validateLaunchRpc.name, request),
+          ),
+        create: async (request) =>
+          coordinatorRpc.output.parse(
+            await driver.invokePluginRpc("paseo-multi-project", coordinatorRpc.name, request),
+          ),
+      },
+      () => true,
+    ).then((launched) => {
+      if ("pending" in launched) throw new Error("Coordinator still pending");
       if ("retryWithNewIdentity" in launched) throw new Error(launched.error);
       console.info(`Real provider smoke: coordinator ${launched.agentId}`);
       return launched;

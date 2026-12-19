@@ -28,6 +28,9 @@ import { readFeatures } from "./catalog";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Workspace = Awaited<ReturnType<Paseo["workspaces"]["list"]>>["entries"][number];
+// A missing agent alone cannot prove that a provider which passed the
+// creation hook has finished. Only a definite failure retracts this receipt.
+const REGISTRATION_METADATA = "multi-project.registration-started";
 const claim = z.object({ runId: z.uuid(), directory: z.string() });
 
 // The host has resolved the actual workspace, and this hook runs inside
@@ -50,6 +53,14 @@ export async function verifyCoordinatorDirectory(
   await workspace.setMetadata({});
   const current = workspace.current()?.metadata;
   if (current?.[RUN_METADATA] !== runId || current[CANCELLED_METADATA])
+    throw new Error("This launch was cancelled or the workspace changed.");
+  await workspace.setMetadata({ [REGISTRATION_METADATA]: true });
+  const admitted = workspace.current()?.metadata;
+  if (
+    admitted?.[RUN_METADATA] !== runId ||
+    admitted[CANCELLED_METADATA] ||
+    admitted[REGISTRATION_METADATA] !== true
+  )
     throw new Error("This launch was cancelled or the workspace changed.");
   delete metadata[LAUNCH_METADATA];
   return { ...request, metadata };
@@ -131,6 +142,7 @@ export async function createCoordinator(
   { task, workspace: snapshot }: CoordinatorRequest,
   paseo: PluginHandlerContext["paseo"],
   store: AttachmentStore,
+  lifetime?: AbortSignal,
 ): Promise<CoordinatorResult> {
   const workspace = await coordinatorWorkspace(snapshot, task.id, paseo);
   if (workspace.current()?.metadata?.[CANCELLED_METADATA])
@@ -149,6 +161,7 @@ export async function createCoordinator(
       workspaceId: workspace.id,
     };
   }
+  lifetime?.throwIfAborted();
   const { input, files } = checked;
   const attachments = files.map(({ bytes: _bytes, ...file }) => file);
   const images = files
@@ -161,6 +174,9 @@ export async function createCoordinator(
   let failedBeforeRegistration = false;
 
   try {
+    // No await between this check and submitting to Paseo. An unloaded
+    // instance no longer has the hook that verifies the directory.
+    lifetime?.throwIfAborted();
     const coordinator = await workspace.agents.create({
       onEvent: (snapshot) => {
         failedBeforeRegistration =
@@ -199,9 +215,11 @@ export async function createCoordinator(
       workspaceId: workspace.id,
     };
     try {
-      await workspace.setMetadata({ [CANCELLED_METADATA]: true });
+      await workspace.setMetadata({ [CANCELLED_METADATA]: true, [REGISTRATION_METADATA]: null });
       return { ...failure, cancelled: true };
     } catch {
+      // Preserve the known outcome even if recording cancellation failed.
+      await workspace.setMetadata({ [REGISTRATION_METADATA]: null }).catch(() => {});
       return failure;
     }
   }
@@ -254,7 +272,17 @@ async function cancelCoordinator(
     await paseo.agents.ref(runId).setMetadata(workspace ? { [LAUNCH_METADATA]: null } : {});
   } catch (error) {
     if (!missing(error, "Agent", runId)) throw error;
-    return workspace ? "cancelled" : "gone";
+    if (!workspace) return "gone";
+    if (workspace.current()?.metadata?.[REGISTRATION_METADATA]) {
+      // The hook ran, but we have no definite failure. A host may report a
+      // miss before registration completes. Keep the same ID and directory.
+      await workspace.setMetadata({});
+      if (workspace.current()?.metadata?.[REGISTRATION_METADATA]) {
+        await workspace.setMetadata({ [CANCELLED_METADATA]: null });
+        return "pending";
+      }
+    }
+    return "cancelled";
   }
   if (workspace) {
     try {
@@ -267,44 +295,100 @@ async function cancelCoordinator(
   return "registered";
 }
 
-// Only suppress overlapping calls within this plugin instance. A timeout
-// releases the caller, never the workspace or the daemon's idempotency keys.
-export function coordinatorLaunches(store: AttachmentStore, waitMs = 15_000) {
-  const active = new Map<string, () => void>();
-  let disposed = false;
+// One operation owns the SDK promise. A timed-out caller leaves the set
+// without keeping a Promise.race reaction attached to a hung provider.
+function sharedOperation<T>(work: Promise<T>, pending: T, waitMs: number, done: () => void) {
+  const callers = new Set<(result: Promise<T> | T) => void>();
+  function finish(result: Promise<T> | T) {
+    done();
+    for (const resolve of callers) resolve(result);
+  }
+  work.then(
+    () => finish(work),
+    () => finish(work),
+  );
+  return {
+    wait() {
+      return new Promise<T>((resolve) => {
+        function reply(result: Promise<T> | T) {
+          clearTimeout(timer);
+          callers.delete(reply);
+          resolve(result);
+        }
+        const timer = setTimeout(() => reply(pending), waitMs);
+        callers.add(reply);
+      });
+    },
+    dispose: () => finish(pending),
+  };
+}
 
-  async function bounded<T>(id: string, pending: T, operation: () => Promise<T>): Promise<T> {
-    if (disposed || active.has(id)) return pending;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<T>((resolve) => {
-      const expire = () => resolve(pending);
-      active.set(id, expire);
-      timer = setTimeout(expire, waitMs);
-    });
-    try {
-      return await Promise.race([operation(), timeout]);
-    } finally {
-      clearTimeout(timer);
-      active.delete(id);
+type Operation =
+  | {
+      kind: "create";
+      task: string;
+      workspaceId: string;
+      call: ReturnType<typeof sharedOperation<CoordinatorResult>>;
     }
+  | {
+      kind: "cancel";
+      workspaceId: string | undefined;
+      call: ReturnType<typeof sharedOperation<CancelResult>>;
+    };
+
+export function coordinatorLaunches(store: AttachmentStore, waitMs = 5_000) {
+  const active = new Map<string, Operation>();
+  const lifetime = new AbortController();
+
+  function wait(task: TaskLaunch) {
+    const run = active.get(task.id);
+    if (run?.kind !== "create") return null;
+    if (run.task !== JSON.stringify(task))
+      throw new Error("This launch identity is already in use.");
+    return run.call.wait();
   }
 
   return {
-    create(request: CoordinatorRequest, paseo: Paseo) {
-      return bounded<CoordinatorResult>(
-        request.task.id,
-        { pending: true, workspaceId: request.workspace.id },
-        () => createCoordinator(request, paseo, store),
+    wait,
+    async create(request: CoordinatorRequest, paseo: Paseo): Promise<CoordinatorResult> {
+      const { task, workspace } = request;
+      const pending = { pending: true as const, workspaceId: workspace.id };
+      const current = active.get(task.id);
+      if (lifetime.signal.aborted || current?.kind === "cancel") return pending;
+      if (current) {
+        if (current.workspaceId !== workspace.id)
+          throw new Error("Workspace does not match this launch.");
+        return wait(task)!;
+      }
+      const work = createCoordinator(request, paseo, store, lifetime.signal);
+      const call = sharedOperation<CoordinatorResult>(work, pending, waitMs, () =>
+        active.delete(task.id),
       );
+      active.set(task.id, {
+        kind: "create",
+        task: JSON.stringify(task),
+        workspaceId: workspace.id,
+        call,
+      });
+      return call.wait();
     },
-    cancel(request: CancelRequest, paseo: Paseo) {
-      return bounded<CancelResult>(request.runId, "pending", () =>
+    async cancel(request: CancelRequest, paseo: Paseo): Promise<CancelResult> {
+      const { runId, workspace } = request;
+      const current = active.get(runId);
+      if (lifetime.signal.aborted || current?.kind === "create") return "pending";
+      if (current) return current.workspaceId === workspace?.id ? current.call.wait() : "pending";
+      const call = sharedOperation<CancelResult>(
         cancelCoordinator(request, paseo),
+        "pending",
+        waitMs,
+        () => active.delete(runId),
       );
+      active.set(runId, { kind: "cancel", workspaceId: workspace?.id, call });
+      return call.wait();
     },
     dispose() {
-      disposed = true;
-      for (const expire of active.values()) expire();
+      lifetime.abort();
+      for (const run of active.values()) run.call.dispose();
       active.clear();
     },
   };

@@ -144,9 +144,14 @@ export const coordinatorRpc = defineRpc({
 });
 export type CoordinatorRequest = z.infer<typeof coordinatorRpc.input>;
 export type CoordinatorResult = z.infer<typeof coordinatorRpc.output>;
+export const waitForLaunchRpc = defineRpc({
+  name: "tasks.wait",
+  input: launchSchema,
+  output: coordinatorRpc.output.nullable(),
+});
 export const cancelLaunchRpc = defineRpc({
   name: "tasks.cancel",
-  // Null is only for a lost workspace reply followed by a missing directory on replay.
+  // Without a unique workspace, check registration only.
   input: z.object({ runId: z.uuid(), workspace: coordinatorWorkspaceSchema.nullable() }),
   output: z.enum(["pending", "registered", "cancelled", "gone"]),
 });
@@ -154,6 +159,7 @@ export type CancelRequest = z.infer<typeof cancelLaunchRpc.input>;
 export type CancelResult = z.infer<typeof cancelLaunchRpc.output>;
 export type TaskLaunchResult =
   | Extract<CoordinatorResult, { agentId: string }>
+  | { pending: true; workspaceId: string | null }
   | { error: string; workspaceId: string | null; retryWithNewIdentity: true };
 export const featuresRpc = defineRpc({
   name: "features.read",

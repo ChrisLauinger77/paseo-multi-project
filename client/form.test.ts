@@ -162,3 +162,40 @@ it("blocks launch while attachments upload or have an unresolved error", async (
   f.setAttachments([]);
   expect(f.getState().attachmentError).toBeNull();
 });
+
+it("ignores a late result after Stop waiting and checks the same run again", async () => {
+  const form = ready();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let preparations = 0;
+  let checks = 0;
+  const client = {
+    prepare: async () => ({ id: String(++preparations) }),
+    launch: async ({ id }: { id: string }, keepWaiting: () => boolean) => {
+      if (++checks === 1) {
+        expect(keepWaiting()).toBe(true);
+        await gate;
+        expect(keepWaiting()).toBe(false);
+      }
+      return { agentId: id, workspaceId: "workspace" };
+    },
+  };
+  const first = form.submit(client);
+  await Promise.resolve();
+  expect(form.getState()).toMatchObject({ pending: true, waiting: true, error: null });
+  form.stopWaiting();
+  expect(form.getState()).toMatchObject({
+    pending: false,
+    background: true,
+    canRetry: true,
+    error: null,
+  });
+  const result = await form.submit(client);
+  expect(result).toEqual({ agentId: "1", workspaceId: "workspace" });
+  release();
+  expect(await first).toBeNull();
+  expect(form.getState()).toMatchObject({ result, background: false, waiting: false });
+  expect(preparations).toBe(1);
+});

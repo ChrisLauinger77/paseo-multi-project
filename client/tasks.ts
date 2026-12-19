@@ -20,11 +20,12 @@ import { archiveEmptyWorkspaces, isLaunchWorkspace } from "./workspace-cleanup";
 
 export type TaskSummary = Awaited<ReturnType<typeof listTasks>>["tasks"][number];
 
-// The form keeps the same request object for an unchanged retry. Retain its
-// last workspace even if archival removes it from the active directory.
-const launchWorkspaces = new WeakMap<TaskLaunch, CancelRequest["workspace"]>();
+// Retain the snapshot to block delayed requests even after manual archival.
+// A replay without this hint still checks the daemon for the coordinator.
+const snapshots = new WeakMap<TaskLaunch, CoordinatorRequest["workspace"]>();
 const goneMessage = "The launch workspace is gone.";
-const pendingMessage = "Coordinator creation is still pending. Retry this task.";
+const duplicateMessage =
+  "Several workspaces match this launch. Check them in Paseo. No workspace was archived.";
 
 async function findLaunchWorkspace(paseo: TaskApi, runId: string) {
   let cursor: string | undefined;
@@ -35,7 +36,7 @@ async function findLaunchWorkspace(paseo: TaskApi, runId: string) {
     });
     for (const workspace of page.entries) {
       if (!isLaunchWorkspace(workspace, runId)) continue;
-      if (match) return; // Cannot identify the correct directory safely.
+      if (match) return null; // Check registration without touching either workspace.
       match = coordinatorWorkspaceSchema.parse(workspace);
     }
     cursor = page.pageInfo.nextCursor ?? undefined;
@@ -73,15 +74,18 @@ async function cancelLaunch(
   let workspace = launchWorkspace;
   let status: CancelResult;
   try {
-    if (workspace === undefined) workspace = await findLaunchWorkspace(paseo, input.id);
-    if (workspace === undefined) throw error;
+    if (workspace === undefined) {
+      workspace = await findLaunchWorkspace(paseo, input.id);
+      if (workspace === undefined) throw error;
+      if (workspace === null) error = new Error(duplicateMessage);
+    }
     status = await cancel({ runId: input.id, workspace });
   } catch {
     // Cleanup is unconfirmed. Keep the original error and request identity.
     throw error;
   }
   const message = error instanceof Error ? error.message : String(error);
-  if (status === "pending") throw new Error(`${message} ${pendingMessage}`);
+  if (status === "pending") return { pending: true, workspaceId: workspace?.id ?? null };
   const existing = await findCoordinator(input, paseo);
   if (existing) return existing;
   if (status === "registered") throw error;
@@ -123,63 +127,81 @@ async function findCoordinator(input: TaskLaunch, paseo: TaskApi) {
   }
 }
 
-// The app SDK opts into No project workspaces. Paseo 0.22.0's server plugin SDK
-// cannot see them or their agents, even when it initiates the creation.
+interface LaunchApi {
+  validate(input: TaskLaunch): Promise<unknown>;
+  create(input: CoordinatorRequest): Promise<CoordinatorResult>;
+  wait(input: TaskLaunch): Promise<CoordinatorResult | null>;
+  cancel: CancelLaunch;
+}
+
+// The app can see No project workspaces and agents on Paseo 0.22. The
+// server can also report a creation that has not registered an agent yet.
 export async function launchTask(
   raw: TaskLaunch,
   paseo: TaskApi,
-  {
-    validate,
-    create,
-    cancel,
-  }: {
-    validate(input: TaskLaunch): Promise<unknown>;
-    create(input: CoordinatorRequest): Promise<CoordinatorResult>;
-    cancel: CancelLaunch;
-  },
+  api: LaunchApi,
+  keepWaiting?: () => boolean,
 ): Promise<TaskLaunchResult> {
   const input = launchSchema.parse(raw);
   const existing = await findCoordinator(input, paseo);
   if (existing) return existing;
-  const previous = launchWorkspaces.get(raw);
-  if (
-    previous &&
-    previous.metadata[RUN_METADATA] === input.id &&
-    !(await paseo.workspaces.ref(previous.id).refresh())
-  )
-    return cancelLaunch(paseo, cancel, input, new Error(goneMessage), previous);
-  try {
-    await validate(input);
-  } catch (error) {
-    return cancelLaunch(paseo, cancel, input, error);
+
+  let result = await api.wait(input);
+  let snapshot: CoordinatorRequest["workspace"] | undefined;
+  if (!result) {
+    try {
+      await api.validate(input);
+    } catch (error) {
+      return cancelLaunch(paseo, api.cancel, input, error);
+    }
+    try {
+      const workspace = await paseo.workspaces.create({
+        source: { kind: "managed_directory" },
+        title: deriveTitle(input.task),
+        metadata: { [RUN_METADATA]: input.id },
+        idempotencyKey: `multi-project:${input.id}:context`,
+      });
+      snapshot = coordinatorWorkspaceSchema.parse(workspace.current());
+    } catch (error) {
+      if (!missingDirectory(error)) throw error;
+      return cancelLaunch(
+        paseo,
+        api.cancel,
+        input,
+        new Error(goneMessage),
+        snapshots.get(raw) ?? null,
+      );
+    }
+    snapshots.set(raw, snapshot);
+    result = await api.create({ task: input, workspace: snapshot });
   }
-  // Until a workspace reply arrives this attempt cannot have submitted an
-  // agent. A replay of an archived directory on 0.22 fails before returning its ID.
-  if (previous === undefined) launchWorkspaces.set(raw, null);
-  let workspace;
-  try {
-    workspace = await paseo.workspaces.create({
-      source: { kind: "managed_directory" },
-      title: deriveTitle(input.task),
-      metadata: { [RUN_METADATA]: input.id },
-      idempotencyKey: `multi-project:${input.id}:context`,
-    });
-  } catch (error) {
-    if (
-      previous !== undefined &&
-      error instanceof Error &&
-      error.message.startsWith("Directory not found: ")
-    )
-      return cancelLaunch(paseo, cancel, input, new Error(goneMessage), previous);
-    throw error;
+  while ("pending" in result && keepWaiting?.()) {
+    // Only observe the original operation. A reload can lose its in-memory
+    // state, so recover a registered agent before offering a manual retry.
+    const next = await api.wait(input);
+    if (!next) return (await findCoordinator(input, paseo)) ?? result;
+    result = next;
   }
-  const snapshot = coordinatorWorkspaceSchema.parse(workspace.current());
-  launchWorkspaces.set(raw, snapshot);
-  const result = await create({ task: input, workspace: snapshot });
-  if ("pending" in result) throw new Error(pendingMessage);
   if ("error" in result)
-    return cancelLaunch(paseo, cancel, input, new Error(result.error), snapshot);
+    return cancelLaunch(paseo, api.cancel, input, new Error(result.error), snapshot);
   return result;
+}
+
+function missingDirectory(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  if ("code" in error && typeof error.code === "string")
+    return ["DIRECTORY_NOT_FOUND", "WORKSPACE_NOT_FOUND"].includes(error.code.toUpperCase());
+  if (
+    "name" in error &&
+    ["DirectoryNotFoundError", "WorkspaceNotFoundError"].includes(String(error.name))
+  )
+    return true;
+  // The 0.22 SDK reports archived managed directories through a plain Error.
+  return (
+    error instanceof Error &&
+    error.name === "Error" &&
+    error.message.startsWith("Directory not found: ")
+  );
 }
 
 function summary(agent: PaseoAgent) {

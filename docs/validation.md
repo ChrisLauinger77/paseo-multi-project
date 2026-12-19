@@ -1,5 +1,17 @@
 # Validation
 
+## Shared coordinator startup and recovery — 2026-12-19
+
+This revision replaces the 15-second operation eviction described below. An isolated stock Paseo 0.22.0 provider stayed blocked while twenty retries joined one creation. The test counted one attachment resolution and one provider session. Separate tests verified that retries skipped preflight while the provider was unavailable and that unloading during attachment validation prevented the later call to `agents.create`.
+
+A direct SDK write waited behind registration on the stock daemon. Fault injection then returned a premature `AGENT_NOT_FOUND` from another plugin instance while registration was still in progress. The workspace remained active. After a plugin reload that lost the provider failure, the app kept the directory and the original identity. Replaying the same keys once the provider recovered produced a single coordinator in the original workspace.
+
+Archive recovery used a reloaded plugin and a newly constructed request object. Tests checked the stock missing-directory response, a structured directory code with different wording, a transport error and two workspaces carrying the same run ID. The duplicate case preserved both workspaces and reported a warning.
+
+The Chromium test held the provider for more than 15 seconds. It stopped waiting, rejoined the same launch, verified the pending form showed no error and observed automatic navigation to the only coordinator after releasing startup.
+
+The isolated Node 22.24.0 installation passed 32 unit tests, 49 daemon compatibility tests (130.68 seconds) and eight Chromium tests (1.1 minutes). Typecheck, lint, formatting and the 39-file package dry run passed. The separate image check delivered eight images totaling 20 MiB with a 2,176-byte coordinator request. No paid provider, native device or live relay was used.
+
 ## Bounded startup and recovery after archival — 2026-12-19
 
 On stock Paseo 0.22.0, the isolated provider stayed blocked until the test released it. The test used a one-second wait in place of the production 15 seconds. Creation and cancellation returned pending, a second cancellation entered the same instance and disposal released that wait. An independent agent metadata write stayed unresolved while the directory existed and no coordinator was visible. Releasing the provider completed the write and recovered the original agent.
