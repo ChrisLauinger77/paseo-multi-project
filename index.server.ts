@@ -1,19 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  archiveRpc,
   uploadAttachmentRpc,
   importAttachmentRpc,
   catalogRpc,
   prepareRpc,
-  launchRpc,
-  tasksRpc,
+  validateLaunchRpc,
   featuresRpc,
 } from "./shared/contracts";
 import { AttachmentStore } from "./server/attachments";
 import { sessionOpenHook } from "./server/session-hook";
-import { launchTask, listTasks } from "./server/tasks";
-import { archiveTask } from "./server/archive";
+import { validateLaunch } from "./server/tasks";
 import { readCatalog, readFeatures } from "./server/catalog";
 import { agentDefaults } from "./shared/agent-defaults";
 
@@ -25,8 +22,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(prepareRpc, () => ({ id: randomUUID() }));
   server.handle(catalogRpc, (_input, { paseo }) => readCatalog(paseo));
   server.handle(featuresRpc, (input, { paseo }) => readFeatures(input, paseo));
-  server.handle(launchRpc, (input, { paseo }) => launchTask(input, paseo, attachments));
-  server.handle(tasksRpc, (_input, { paseo }) => listTasks(paseo));
-  server.handle(archiveRpc, (input, { paseo }) => archiveTask(input, paseo));
+  server.handle(validateLaunchRpc, (input, { paseo }) => validateLaunch(input, paseo, attachments));
   return server.addHook("agent.open.before", sessionOpenHook(attachments));
 }

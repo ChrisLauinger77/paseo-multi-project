@@ -1,5 +1,19 @@
 # Validation
 
+## No project coordinators on Paseo 0.22.0 — 2026-12-19
+
+This development revision requires Paseo 0.22.0 or newer for [No project workspaces](https://github.com/getpaseo/paseo/releases/tag/v0.22.0). Earlier entries below cover older plugin revisions. All four Paseo development packages are pinned to 0.22.0. A separate clean installation on Linux x86_64 used CI-pinned Node 22.24.0 and npm 10.9.9.
+
+The first integration run exposed a difference between the two stock SDK connections. The server plugin's workspace creation response reported `Projectless workspaces require a newer client`. The app connection supports these workspaces. The plugin now uses the app SDK for creation, listing and archive operations and keeps launch validation in a server RPC. The test driver advertises the same workspace capabilities as the app. No host files or packages were patched.
+
+Typecheck, lint, formatting and the package dry run passed. The package contained 38 files, including both runtime entries, all local modules, the manifest, overview and declared assets. All seven Chromium tests passed against the bundled 0.22.0 app in 44.0 seconds. Desktop and compact flows covered task launch, navigation, a lost coordinator reply, provider defaults, task discovery, archive retry and optional Local cleanup. Project-specific options remained available in settings and were flagged when unavailable to a No project task.
+
+All 30 unit tests and 24 stock compatibility tests passed in 62.40 seconds combined. Both tool transports verified a null coordinator project, a separate working directory and worker project IDs. MCP used Local workers and native delivery used Worktree workers. The suite also exercised retry identity, task-scoped attachment delivery, existing project-based coordinators, preservation of managed directories, optional Local cleanup and loading the packed source without development dependencies. The refreshed listing screenshot shows a coordinator under No project and its two workers in Recent tasks.
+
+A focused rerun with the final screenshot passed the packed-source test. Both full launch and archive flows also passed with Chromium set to dark mode using a temporary Playwright configuration.
+
+The tests used isolated loopback daemons, temporary directories and deterministic provider adapters. No normal daemon, paid provider or native mobile device was used.
+
 ## Release 0.2.0 preflight — 2026-12-14
 
 On macOS arm64 with Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. npm reported 12 vulnerabilities in the development dependency tree and none with `npm audit --omit=dev`.

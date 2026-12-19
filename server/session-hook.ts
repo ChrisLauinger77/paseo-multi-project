@@ -11,7 +11,12 @@ const attachmentInput = z.object({
 type Labels = Readonly<Record<string, string>>;
 type SessionPaseo = {
   agents: {
-    ref(id: string): { refresh(): Promise<{ agent: { labels: Labels } } | null> };
+    ref(id: string): {
+      refresh(): Promise<{ agent: { labels: Labels } } | null>;
+      timeline: {
+        refetch(input: { limit: number }): Promise<{ agent?: { labels: Labels } | null }>;
+      };
+    };
   };
 };
 
@@ -56,7 +61,10 @@ export function sessionOpenHook(store: AttachmentStore) {
       if (!parentId) return;
       let parent;
       try {
-        parent = (await paseo.agents.ref(parentId).refresh())?.agent;
+        const ref = paseo.agents.ref(parentId);
+        // On 0.22.0 the server plugin's directory omits No project agents.
+        // The public timeline API also returns the parent snapshot.
+        parent = (await ref.refresh())?.agent ?? (await ref.timeline.refetch({ limit: 1 })).agent;
       } catch {
         warn(request.agentId, "parent lookup failed");
         return;

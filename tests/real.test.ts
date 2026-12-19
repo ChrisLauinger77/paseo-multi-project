@@ -1,5 +1,6 @@
 // Explicit opt-in smoke: uses the installed Codex provider and its normal credentials.
 import { expect, test } from "vitest";
+import { launchTask } from "../client/tasks";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -10,7 +11,7 @@ import { createPaseoApi } from "@getpaseo/client";
 import { createTestPaseoDaemon } from "../node_modules/@getpaseo/server/dist/server/server/test-utils/paseo-daemon.js";
 import { CodexAppServerAgentClient } from "../node_modules/@getpaseo/server/dist/server/server/agent/providers/codex-app-server-agent.js";
 import { DaemonClient } from "../node_modules/@getpaseo/server/dist/server/server/test-utils/daemon-client.js";
-import { launchRpc, type TaskLaunch } from "../shared/contracts";
+import { validateLaunchRpc, type TaskLaunch } from "../shared/contracts";
 import { PASEO_VERSION } from "./fixture";
 
 test("real Codex coordinates two temporary projects on stock Paseo", async () => {
@@ -33,6 +34,7 @@ test("real Codex coordinates two temporary projects on stock Paseo", async () =>
   const driver = new DaemonClient({
     url: `ws://127.0.0.1:${daemon.port}/ws`,
     appVersion: PASEO_VERSION,
+    capabilities: { projectless_workspaces: true, workspace_archive_warnings: true },
   });
   let remove = () => {};
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -128,14 +130,15 @@ test("real Codex coordinates two temporary projects on stock Paseo", async () =>
           .catch(reject);
       });
     });
-    const launching = driver
-      .invokePluginRpc("paseo-multi-project", launchRpc.name, input)
-      .then((value) => {
-        const launched = launchRpc.output.parse(value);
-        if ("retryWithNewIdentity" in launched) throw new Error(launched.error);
-        console.info(`Real provider smoke: coordinator ${launched.agentId}`);
-        return launched;
-      });
+    const launching = launchTask(input, paseo, async (request) =>
+      validateLaunchRpc.output.parse(
+        await driver.invokePluginRpc("paseo-multi-project", validateLaunchRpc.name, request),
+      ),
+    ).then((launched) => {
+      if ("retryWithNewIdentity" in launched) throw new Error(launched.error);
+      console.info(`Real provider smoke: coordinator ${launched.agentId}`);
+      return launched;
+    });
     await Promise.all([launching, completed]);
     const text = await daemon.daemon.agentManager.getLastAssistantMessage(coordinatorId!);
     expect(text).toContain("COORDINATOR_RESULT");

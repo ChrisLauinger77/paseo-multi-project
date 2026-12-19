@@ -5,7 +5,8 @@ import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
-import { catalogRpc, launchRpc, prepareRpc, tasksRpc } from "../shared/contracts";
+import { launchTask, listTasks } from "./tasks";
+import { catalogRpc, validateLaunchRpc, prepareRpc } from "../shared/contracts";
 import {
   catalogOptionError,
   initialAgentConfig,
@@ -24,8 +25,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
   const defaults = useSettings(agentDefaults);
   const readCatalog = useRpc(catalogRpc),
-    readTasks = useRpc(tasksRpc),
-    launch = useRpc(launchRpc),
+    validate = useRpc(validateLaunchRpc),
     prepare = useRpc(prepareRpc);
   const queryClient = useQueryClient();
   const paseo = usePaseo();
@@ -36,7 +36,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => readCatalog({}), retry: false });
   const tasks = useQuery({
     queryKey: ["tasks"],
-    queryFn: () => readTasks({}),
+    queryFn: () => listTasks(paseo),
     enabled: watchReady,
     // Re-enabling after subscription retry must refetch regardless of host query defaults.
     staleTime: 0,
@@ -48,9 +48,8 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const catalogIssue = catalog.isSuccess
     ? catalogOptionError(state.config, selectedProvider)
     : null;
-  const cwd = state.projects[0]?.projectRootPath ?? null;
   const featureConfig = catalog.isSuccess && !catalogIssue ? state.config : null;
-  const features = useAgentFeatures(featureConfig, cwd, form.setConfig);
+  const features = useAgentFeatures(featureConfig, undefined, form.setConfig);
   const unavailable = features.unavailable;
   const standardConfig =
     selectedProvider?.status === "ready"
@@ -178,7 +177,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   function refresh() {
     void catalog.refetch();
     void tasks.refetch();
-    if (featureConfig && cwd) void features.refetch();
+    if (featureConfig) void features.refetch();
     setWatchVersion((v) => v + 1);
   }
   function selectProvider(id: string) {
@@ -186,7 +185,10 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
     form.setConfig(configForProvider(id));
   }
   async function submit() {
-    const result = await form.submit({ prepare: () => prepare({}), launch });
+    const result = await form.submit({
+      prepare: () => prepare({}),
+      launch: (input) => launchTask(input, paseo, validate),
+    });
     if (result) {
       void tasks.refetch();
       navigation?.openAgent({ agentId: result.agentId });

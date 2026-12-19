@@ -112,19 +112,18 @@ export const catalogRpc = defineRpc({
     ),
   }),
 });
-export const launchRpc = defineRpc({
-  name: "tasks.launch",
+export const validateLaunchRpc = defineRpc({
+  name: "tasks.validate",
   input: launchSchema,
-  output: z.union([
-    z.object({ agentId: z.string(), workspaceId: z.string() }),
-    z.object({
-      error: z.string(),
-      workspaceId: z.string(),
-      retryWithNewIdentity: z.literal(true),
-    }),
-  ]),
+  output: z.object({
+    attachments: z.array(attachmentSchema.extend({ path: z.string() })),
+    images: z.array(z.object({ data: z.string(), mimeType: z.string() })),
+  }),
 });
-export type TaskLaunchResult = z.infer<typeof launchRpc.output>;
+export type LaunchFiles = z.infer<typeof validateLaunchRpc.output>;
+export type TaskLaunchResult =
+  | { agentId: string; workspaceId: string }
+  | { error: string; workspaceId: string; retryWithNewIdentity: true };
 export const featuresRpc = defineRpc({
   name: "features.read",
   input: z.object({ config: agentConfigSchema, cwd: z.string().optional() }),
@@ -148,40 +147,21 @@ export const featuresRpc = defineRpc({
     ),
   }),
 });
-const agentSummary = z.object({
-  id: z.string(),
-  title: z.string(),
-  status: z.string(),
-  permissions: z.number(),
-  workspaceId: z.string().nullable(),
-});
-export const tasksRpc = defineRpc({
-  name: "tasks.list",
-  input: z.object({}),
-  output: z.object({ tasks: z.array(agentSummary.extend({ workers: z.array(agentSummary) })) }),
-});
-
 export const prepareRpc = defineRpc({
   name: "tasks.prepare",
   input: z.object({}),
   output: z.object({ id: z.uuid() }),
 });
 
-export type TaskSummary = z.infer<typeof tasksRpc.output>["tasks"][number];
-export const archiveRpc = defineRpc({
-  name: "tasks.archive",
-  input: z.object({
-    agentId: z.string().min(1),
-    archiveWorkers: z.boolean(),
-    archiveEmptyWorkspaces: z.boolean().optional(),
-  }),
-  output: z.object({
-    archivedAt: z.string(),
-    workspaceCleanupErrors: z.array(z.string()).optional(),
-  }),
-});
-export type TaskArchive = z.infer<typeof archiveRpc.input>;
-export type TaskArchiveResult = z.infer<typeof archiveRpc.output>;
+export interface TaskArchive {
+  agentId: string;
+  archiveWorkers: boolean;
+  archiveEmptyWorkspaces?: boolean;
+}
+export interface TaskArchiveResult {
+  archivedAt: string;
+  workspaceCleanupErrors?: string[];
+}
 
 export type TaskCatalog = z.infer<typeof catalogRpc.output>;
 export type TaskFeatures = z.infer<typeof featuresRpc.output>;

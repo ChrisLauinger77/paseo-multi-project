@@ -103,11 +103,12 @@ for (const compact of [false, true]) {
                 // Let a second client save after the removal has captured its revision.
                 await update();
               }
-              if (message.method === "tasks.launch") {
+              if (message.method === "tasks.validate") {
                 launchRequests.push(launchSchema.parse(message.input));
-                if (launchRequests.length === 1) lostReply = message.requestId;
               }
             }
+            if (message?.type === "agent.create.request" && launchRequests.length === 1)
+              lostReply = message.requestId;
           }
           server.send(data);
         });
@@ -121,16 +122,19 @@ for (const compact of [false, true]) {
                 const read = settings.read.output.parse(output);
                 if (read.status === "ready") browserRevision = read.revision;
               }
-              if (requestId === lostReply) {
-                expect(output).toHaveProperty("agentId");
-                Object.assign(message, {
-                  type: "rpc_error",
-                  payload: { requestId, error: "Coordinator response lost" },
-                });
-                lostReply = undefined;
-                route.send(JSON.stringify(envelope));
-                return;
-              }
+            }
+            if (
+              message?.type === "agent.create.response" &&
+              message.payload.requestId === lostReply
+            ) {
+              expect(message.payload.agent).toBeTruthy();
+              Object.assign(message, {
+                type: "rpc_error",
+                payload: { requestId: lostReply, error: "Coordinator response lost" },
+              });
+              lostReply = undefined;
+              route.send(JSON.stringify(envelope));
+              return;
             }
           }
           route.send(data);
@@ -211,7 +215,9 @@ for (const compact of [false, true]) {
       await feature.click();
       const launch = page.getByTestId("multi-project-launch");
       await launch.click();
-      await expect(page.getByTestId("multi-project-error")).toHaveText("Coordinator response lost");
+      await expect(page.getByTestId("multi-project-error")).toContainText(
+        "Coordinator response lost",
+      );
       expect((await readDefaults()).providers).toEqual(updated);
       const newerRevision = await writeDefaults({
         ...updated,
@@ -222,6 +228,7 @@ for (const compact of [false, true]) {
       await expect(feature).not.toBeChecked();
       await launch.click();
       await expect.poll(() => launchRequests.length).toBe(2);
+      await expect(page).not.toHaveURL(taskUrl);
       expect(launchRequests[1]).toEqual(launchRequests[0]);
       expect(launchRequests[1]!.config).toEqual({
         ...updated.codex,
@@ -309,7 +316,7 @@ for (const compact of [false, true]) {
   });
 }
 
-test("stock browser uses project context and chosen values for provider options", async ({
+test("stock browser keeps project options in settings and validates tasks without a project", async ({
   page,
 }) => {
   const f = await fixture(false, undefined, { projectOptions: true });
@@ -416,10 +423,12 @@ test("stock browser uses project context and chosen values for provider options"
     await provider.selectOption("codex");
     await page.getByTestId(`multi-project-target-${alpha.projectId}`).click();
     await page.getByTestId("multi-project-options-toggle").click();
-    await expect(projectOption).toBeChecked();
-    await expect(dependentOption).toBeChecked();
+    await expect(projectOption).toHaveCount(0);
+    await expect(dependentOption).toHaveCount(0);
     const launch = page.getByTestId("multi-project-launch");
     const alert = page.getByRole("alert");
+    await expect(alert).toContainText('Agent option "project_feature" is unavailable.');
+    await expect(alert).toContainText('Agent option "dependent_feature" is unavailable.');
     await expect(alert).toContainText('Agent option "obsolete_feature" is unavailable.');
     await expect(alert).toContainText('Value "old-choice" for "Optional option" is unavailable.');
     expect(f.rejectedOptions).toEqual(
@@ -428,15 +437,6 @@ test("stock browser uses project context and chosen values for provider options"
     await expect(launch).toBeDisabled();
     await page.getByRole("button", { name: "Remove unavailable options" }).click();
     await expect(commonOption).toBeChecked();
-    await expect(dependentOption).toBeChecked();
-    await expect(launch).toBeEnabled();
-
-    await projectOption.click();
-    await expect(dependentOption).toHaveCount(0);
-    await expect(launch).toBeEnabled();
-    await projectOption.click();
-    await expect(dependentOption).not.toBeChecked();
-    await dependentOption.click();
     await expect(launch).toBeEnabled();
 
     failCatalog = true;
@@ -449,11 +449,8 @@ test("stock browser uses project context and chosen values for provider options"
 
     await page.getByTestId(`multi-project-target-${alpha.projectId}`).click();
     await page.getByTestId(`multi-project-target-${beta.projectId}`).click();
-    await expect(page.getByRole("alert")).toContainText(
-      'Agent option "project_feature" is unavailable.',
-    );
-    await expect(launch).toBeDisabled();
-    await page.getByRole("button", { name: "Remove unavailable options" }).click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(projectOption).toHaveCount(0);
     await expect(commonOption).toBeChecked();
     await expect(launch).toBeEnabled();
     expect(await f.rpc(settings.read.name, {})).toMatchObject({
@@ -487,11 +484,14 @@ for (const observationFails of [false, true]) {
           const text = data.toString();
           if (text.startsWith("{")) {
             const message = findRpc(JSON.parse(text));
-            if (message?.type === "plugin.rpc.invoke.request") {
-              if (message.method === "tasks.list") {
-                taskReads++;
-                if (!observationSettled) readsBeforeObservation.push(message.requestId);
-              }
+            if (
+              message?.type === "fetch_agents_request" &&
+              message.includeBackground &&
+              message.page?.limit === 200 &&
+              !message.subscribe
+            ) {
+              taskReads++;
+              if (!observationSettled) readsBeforeObservation.push(message.requestId);
             }
             if (
               message?.type === "fetch_agents_request" &&
@@ -574,7 +574,7 @@ for (const compact of [false, true]) {
       const featureRequests: unknown[] = [];
       let refreshWaiter: { requestId?: string; done(): void } | undefined;
       let archiveFailureAgentId: string | undefined;
-      let injectCleanupWarning = false;
+      let cleanupWorkspaceId: string | undefined;
       let cleanupRequestId: string | undefined;
       await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
         const server = route.connectToServer();
@@ -587,17 +587,21 @@ for (const compact of [false, true]) {
               if (message.method === "features.read") featureRequests.push(message.input);
               if (message.method === "catalog.read" && refreshWaiter)
                 refreshWaiter.requestId = message.requestId;
-              if (message.method === "tasks.archive" && archiveFailureAgentId) {
-                // Send one stale target through the real server's validation, then allow retry.
-                message.input.agentId = archiveFailureAgentId;
-                archiveFailureAgentId = undefined;
-                server.send(JSON.stringify(envelope));
-                return;
-              }
-              if (message.method === "tasks.archive" && injectCleanupWarning) {
-                cleanupRequestId = message.requestId;
-                injectCleanupWarning = false;
-              }
+            }
+            if (message?.type === "fetch_agent_request" && archiveFailureAgentId) {
+              // Return an unrelated agent for the coordinator check once, then allow retry.
+              message.agentId = archiveFailureAgentId;
+              archiveFailureAgentId = undefined;
+              server.send(JSON.stringify(envelope));
+              return;
+            }
+            if (
+              message?.type === "fetch_workspaces_request" &&
+              cleanupWorkspaceId &&
+              message.filter?.query === cleanupWorkspaceId
+            ) {
+              cleanupRequestId = message.requestId;
+              cleanupWorkspaceId = undefined;
             }
           }
           server.send(data);
@@ -608,14 +612,14 @@ for (const compact of [false, true]) {
             const envelope = JSON.parse(data.toString());
             const message = findRpc(envelope);
             if (
-              message?.type === "plugin.rpc.invoke.response" &&
+              message?.type === "fetch_workspaces_response" &&
               message.payload.requestId === cleanupRequestId
             ) {
               // Preserve the real archive result and simulate a lost cleanup response.
-              message.payload.output = {
-                ...(message.payload.output as Record<string, unknown>),
-                workspaceCleanupErrors: ["Workspace cleanup response lost."],
-              };
+              Object.assign(message, {
+                type: "rpc_error",
+                payload: { requestId: cleanupRequestId, error: "Workspace cleanup response lost." },
+              });
               cleanupRequestId = undefined;
               response = JSON.stringify(envelope);
             }
@@ -819,6 +823,10 @@ for (const compact of [false, true]) {
       );
       expect(agents).toHaveLength(1);
       const coordinator = agents[0]!.agent;
+      expect(await f.paseo.workspaces.ref(coordinator.workspaceId!).refresh()).toMatchObject({
+        projectId: null,
+        title: "Coordinate the test repositories",
+      });
       expect(coordinator.currentModeId).toBe("auto");
       expect(
         JSON.parse(coordinator.labels[INPUT_LABEL]!).attachments.map(
@@ -873,7 +881,7 @@ for (const compact of [false, true]) {
         path: `artifacts/${compact ? "compact" : "desktop"}-archive.png`,
         fullPage: true,
       });
-      injectCleanupWarning = compact;
+      cleanupWorkspaceId = compact ? coordinator.workspaceId! : undefined;
       await page
         .getByTestId(compact ? "multi-project-archive-keep" : "multi-project-archive-confirm")
         .click();
@@ -892,9 +900,9 @@ for (const compact of [false, true]) {
         await cleanupError.getByRole("button", { name: "Dismiss" }).click();
       }
       await expect(cleanupError).toHaveCount(0);
-      await expect
-        .poll(async () => await f.paseo.workspaces.ref(coordinator.workspaceId!).refresh())
-        .toBeNull();
+      expect(await f.paseo.workspaces.ref(coordinator.workspaceId!).refresh()).toMatchObject({
+        projectId: null,
+      });
       for (const worker of workers) {
         const workspaceId = (await worker.refresh())!.agent.workspaceId!;
         const workspace = await f.paseo.workspaces.ref(workspaceId).refresh();
@@ -920,9 +928,15 @@ type BrowserRpc =
       requestId: string;
       subscribe?: object;
       filter?: object;
-      page?: object;
+      page?: { limit: number };
+      includeBackground?: boolean;
     }
   | { type: "fetch_agents_response"; payload: { requestId: string } }
+  | { type: "agent.create.request"; requestId: string }
+  | { type: "fetch_workspaces_request"; requestId: string; filter?: { query?: string } }
+  | { type: "agent.create.response"; payload: { requestId: string; agent: unknown } }
+  | { type: "fetch_workspaces_response"; payload: { requestId: string } }
+  | { type: "fetch_agent_request"; agentId: string }
   | { type: "agent_update" };
 
 function findRpc(value: unknown): BrowserRpc | undefined {
@@ -934,6 +948,11 @@ function findRpc(value: unknown): BrowserRpc | undefined {
       "plugin.rpc.invoke.response",
       "fetch_agents_request",
       "fetch_agents_response",
+      "agent.create.request",
+      "agent.create.response",
+      "fetch_workspaces_request",
+      "fetch_workspaces_response",
+      "fetch_agent_request",
       "agent_update",
     ].includes(record.type as string)
   )

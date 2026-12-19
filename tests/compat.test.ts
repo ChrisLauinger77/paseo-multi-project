@@ -3,12 +3,10 @@ import { fixture, TASK_LABEL, PLUGIN_LABEL, PASEO_VERSION, deferred } from "./fi
 import {
   DISCOVERY_TOOL,
   ATTACHMENTS_TOOL,
-  tasksRpc,
-  archiveRpc,
   attachmentSchema,
   INPUT_LABEL,
   MAX_ATTACHMENT_BYTES,
-  launchRpc,
+  validateLaunchRpc,
   prepareRpc,
   type TaskLaunch,
   type TaskLaunchResult,
@@ -17,14 +15,14 @@ import { readFileSync } from "node:fs";
 import { AttachmentStore } from "../server/attachments";
 import { access, writeFile, readFile, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
-import { archiveTask } from "../server/archive";
-import { launchTask } from "../server/tasks";
+import { archiveTask } from "../client/archive";
+import { launchTask, listTasks } from "../client/tasks";
 import { createTaskForm } from "../client/form";
 import { sortProjects } from "../shared/projects";
-import { archiveEmptyWorkspaces } from "../server/workspace-cleanup";
+import { archiveEmptyWorkspaces } from "../client/workspace-cleanup";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 
-test("cleans a definite startup failure and retries unchanged input with a fresh identity", async () => {
+test("preserves the No project workspace on definite startup failure and retries unchanged input with a fresh identity", async () => {
   const f = await fixture();
   try {
     f.sessionFailures.remaining = 1;
@@ -38,7 +36,7 @@ test("cleans a definite startup failure and retries unchanged input with a fresh
       prepare: async () => prepareRpc.output.parse(await f.rpc(prepareRpc.name, {})),
       launch: async (input: TaskLaunch) => {
         requests.push(input);
-        const reply = launchRpc.output.parse(await f.rpc(launchRpc.name, input));
+        const reply = await launchTask(input, f.paseo, f.validate);
         replies.push(reply);
         return reply;
       },
@@ -47,7 +45,9 @@ test("cleans a definite startup failure and retries unchanged input with a fresh
     expect(form.getState().error).toContain("Test provider rejected coordinator startup");
     const failed = replies[0]!;
     expect(failed).toMatchObject({ retryWithNewIdentity: true });
-    expect(await f.paseo.workspaces.ref(failed.workspaceId).refresh()).toBeNull();
+    expect(await f.paseo.workspaces.ref(failed.workspaceId).refresh()).toMatchObject({
+      projectId: null,
+    });
     expect(
       (
         await f.paseo.agents.list({
@@ -57,11 +57,6 @@ test("cleans a definite startup failure and retries unchanged input with a fresh
       ).entries,
     ).toEqual([]);
     await access(path.join(f.request.projects[0]!.projectRootPath, ".git"));
-    // If the failure reply was lost, an old-identity replay must still tell the client
-    // to reset, despite the daemon returning the completed, now-archived workspace.
-    const replay = launchRpc.output.parse(await f.rpc(launchRpc.name, requests[0]!));
-    expect(replay).toMatchObject({ retryWithNewIdentity: true, workspaceId: failed.workspaceId });
-    expect(await f.paseo.workspaces.ref(failed.workspaceId).refresh()).toBeNull();
     const retried = await form.submit(client);
     expect(retried).not.toBeNull();
     expect(requests[1]!.id).not.toBe(requests[0]!.id);
@@ -115,9 +110,7 @@ test.each(["completed", "missing", "outcome unknown"])(
           },
         },
       };
-      await expect(
-        launchTask(f.request, interrupted, new AttachmentStore(f.attachmentDirectory)),
-      ).rejects.toThrow("Response lost");
+      await expect(launchTask(f.request, interrupted, f.validate)).rejects.toThrow("Response lost");
       expect(await f.paseo.workspaces.ref(workspaceId!).refresh()).not.toBeNull();
       const retried = await f.launch();
       expect(retried.workspaceId).toBe(workspaceId);
@@ -131,18 +124,41 @@ test.each(["completed", "missing", "outcome unknown"])(
   60000,
 );
 
-test("requires no agents of any kind when cleaning failed-launch context", async () => {
+test("skips managed No project directories even when they have no agents", async () => {
   const f = await fixture();
   try {
-    const workspace = await f.paseo.workspaces.create({
-      source: { kind: "directory", path: f.request.projects[0]!.projectRootPath },
+    const workspace = await f.paseo.workspaces.create({ source: { kind: "managed_directory" } });
+    const file = path.join((await workspace.refresh())!.workspaceDirectory, "keep.txt");
+    await writeFile(file, "Keep this file");
+    expect(await archiveEmptyWorkspaces(new Set([workspace.id]), f.paseo)).toEqual([]);
+    expect(await workspace.refresh()).toMatchObject({ projectId: null });
+    expect(await readFile(file, "utf8")).toBe("Keep this file");
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("still lists and archives existing project-based coordinators alongside No project tasks", async () => {
+  const f = await fixture();
+  try {
+    const project = f.request.projects[0]!;
+    const local = await f.paseo.workspaces.create({
+      source: { kind: "directory", path: project.projectRootPath, projectId: project.projectId },
     });
-    const agent = await workspace.agents.create({ config: { provider: "codex/gpt-5.4-mini" } });
-    await agent.archive();
-    expect(
-      await archiveEmptyWorkspaces(new Set([workspace.id]), f.paseo, { requireNoAgents: true }),
-    ).toEqual([]);
-    expect(await workspace.refresh()).not.toBeNull();
+    const legacy = await local.agents.create({
+      config: { provider: "codex/gpt-5.4-mini" },
+      labels: { [TASK_LABEL]: "true" },
+    });
+    const current = await f.launch();
+    expect((await listTasks(f.paseo)).tasks.map((task) => task.id)).toEqual(
+      expect.arrayContaining([legacy.id, current.agentId]),
+    );
+    await archiveTask(
+      { agentId: legacy.id, archiveWorkers: true, archiveEmptyWorkspaces: true },
+      f.paseo,
+    );
+    expect(await local.refresh()).toBeNull();
+    expect((await listTasks(f.paseo)).tasks.map((task) => task.id)).toEqual([current.agentId]);
   } finally {
     await f.close();
   }
@@ -205,8 +221,24 @@ test.each([false, true])(
     }
     const f = await fixture(native);
     try {
-      const coordinator = await f.launch();
-      expect(await f.launch()).toEqual(coordinator);
+      const request = {
+        ...f.request,
+        isolation: native ? ("worktree" as const) : ("local" as const),
+      };
+      const coordinator = await f.launch(request);
+      expect(await f.launch(request)).toEqual(coordinator);
+      const context = await f.paseo.workspaces.ref(coordinator.workspaceId).refresh();
+      expect(context).toMatchObject({
+        projectId: null,
+        projectRootPath: null,
+        title: f.request.task,
+      });
+      expect((await f.paseo.agents.ref(coordinator.agentId).refresh())?.project).toBeNull();
+      const launch = f.launches.find((item) => item.context?.agentId === coordinator.agentId);
+      expect(launch?.config.cwd).toBe(context!.workspaceDirectory);
+      expect(f.projects.map((project) => project.projectRootPath)).not.toContain(
+        launch!.config.cwd,
+      );
       const tools = await f.tools(coordinator.agentId);
       expect(tools.names()).toContain(DISCOVERY_TOOL);
       expect(tools.names()).not.toContain("list_projects");
@@ -230,6 +262,8 @@ test.each([false, true])(
               .filter((block) => block.type === "text")
               .map((block) => block.text)
               .join("\n");
+      expect(promptText).toContain(`isolation: "${request.isolation}"`);
+      expect(promptText).toContain("Your coordinator workspace has no project.");
       const workerConfig = JSON.parse(
         promptText
           .split("Worker create_agent configuration (JSON):\n\n")[1]!
@@ -246,10 +280,13 @@ test.each([false, true])(
         const workspace = await tools.invoke("create_workspace", {
           projectId: project.projectId,
           path: project.projectRootPath,
-          isolation: index === 0 ? "local" : "worktree",
+          isolation: request.isolation,
         });
         expect(workspace.isError).not.toBe(true);
         const workspaceId = (workspace.structuredContent as { workspaceId: string }).workspaceId;
+        expect(await f.paseo.workspaces.ref(workspaceId).refresh()).toMatchObject({
+          projectId: project.projectId,
+        });
         const child = await tools.invoke("create_agent", {
           ...workerConfig,
           workspaceId,
@@ -296,7 +333,7 @@ test.each([false, true])(
         const agent = await f.paseo.agents.ref(id).refresh();
         expect(agent!.agent.labels["paseo.parent-agent-id"]).toBe(coordinator.agentId);
       }
-      const list = tasksRpc.output.parse(await f.rpc(tasksRpc.name, {}));
+      const list = await listTasks(f.paseo);
       expect(list.tasks.filter((t) => t.id === coordinator.agentId)).toEqual([
         expect.objectContaining({
           workers: expect.arrayContaining(children.map((id) => expect.objectContaining({ id }))),
@@ -428,11 +465,11 @@ test.each([
       const unrelated = await otherWorkspace.agents.create({ config, title: "Unrelated agent" });
       const input = { agentId: coordinator.agentId, archiveWorkers, archiveEmptyWorkspaces };
       await expect(
-        f.rpc("tasks.archive", { agentId: unrelated.id, archiveWorkers: true }),
+        archiveTask({ agentId: unrelated.id, archiveWorkers: true }, f.paseo),
       ).rejects.toThrow("coordinator");
-      const result = archiveRpc.output.parse(await f.rpc("tasks.archive", input));
+      const result = await archiveTask(input, f.paseo);
       expect(result.workspaceCleanupErrors || []).toEqual([]);
-      await f.rpc("tasks.archive", input);
+      await archiveTask(input, f.paseo);
       expect((await f.paseo.agents.ref(coordinator.agentId).refresh())!.agent.archivedAt).toEqual(
         expect.any(String),
       );
@@ -446,12 +483,11 @@ test.each([
         expect((await nested.refresh())!.agent.labels["paseo.parent-agent-id"]).toBe(remote.id);
       }
       expect((await unrelated.refresh())!.agent.archivedAt).toBeNull();
-      if (archiveWorkers && archiveEmptyWorkspaces) expect(await ownWorkspace.refresh()).toBeNull();
-      else expect(await ownWorkspace.refresh()).not.toBeNull();
+      expect(await ownWorkspace.refresh()).toMatchObject({ projectId: null });
       expect(await otherWorkspace.refresh()).not.toBeNull();
       for (const project of f.projects) await access(project.projectRootPath);
       expect((await f.paseo.projects.list()).projects).toHaveLength(f.projects.length);
-      expect(tasksRpc.output.parse(await f.rpc(tasksRpc.name, {})).tasks).toEqual([]);
+      expect((await listTasks(f.paseo)).tasks).toEqual([]);
     } finally {
       await f.close();
     }
@@ -497,15 +533,18 @@ test("cleans empty task Local workspaces while preserving worktrees, terminals a
       parent = worker.id;
     }
     const terminal = await occupied.terminals.create({ command: "sleep", args: ["300"] });
-    const result = archiveRpc.output.parse(
-      await f.rpc(archiveRpc.name, {
+    const result = await archiveTask(
+      {
         agentId: coordinator.agentId,
         archiveWorkers: true,
         archiveEmptyWorkspaces: true,
-      }),
+      },
+      f.paseo,
     );
     expect(result.workspaceCleanupErrors).toEqual([]);
-    expect(await f.paseo.workspaces.ref(coordinator.workspaceId).refresh()).toBeNull();
+    expect(await f.paseo.workspaces.ref(coordinator.workspaceId).refresh()).toMatchObject({
+      projectId: null,
+    });
     expect(await local.refresh()).toBeNull();
     for (const workspace of [managed, occupied, unrelated])
       expect(await workspace.refresh()).not.toBeNull();
@@ -525,6 +564,14 @@ test.each([false, true])(
     const f = await fixture();
     try {
       const coordinator = await f.launch();
+      const project = f.request.projects[0]!;
+      const local = await f.paseo.workspaces.create({
+        source: { kind: "directory", path: project.projectRootPath, projectId: project.projectId },
+      });
+      await local.agents.create({
+        config: { provider: "codex/gpt-5.4-mini" },
+        parent: coordinator.agentId,
+      });
       const interrupted = {
         ...f.paseo,
         workspaces: {
@@ -554,10 +601,10 @@ test.each([false, true])(
       const result = await archiveTask(input, interrupted);
       expect(result.archivedAt).toEqual(expect.any(String));
       expect(result.workspaceCleanupErrors).toEqual([expect.stringContaining("Connection lost")]);
-      expect(await f.paseo.workspaces.ref(coordinator.workspaceId).refresh()).not.toBeNull();
+      expect(await local.refresh()).not.toBeNull();
       const retried = await archiveTask(input, f.paseo);
       expect(retried.workspaceCleanupErrors).toEqual([]);
-      expect(await f.paseo.workspaces.ref(coordinator.workspaceId).refresh()).toBeNull();
+      expect(await local.refresh()).toBeNull();
     } finally {
       await f.close();
     }
@@ -740,7 +787,7 @@ test("rejects bad or missing attachments before starting an agent", async () => 
     await expect(f.rpc("attachments.import", { path: large })).rejects.toThrow("5 MiB");
     // Bypass the fixture's client-side launch parser to verify the server's total limit.
     await expect(
-      f.rpc(launchRpc.name, {
+      f.rpc(validateLaunchRpc.name, {
         ...f.request,
         attachments: Array.from({ length: 5 }, (_, index) => ({
           id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,

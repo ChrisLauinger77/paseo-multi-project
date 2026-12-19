@@ -31,10 +31,11 @@ function request(labels: Record<string, string>): PluginSessionOpenRequest {
   return payload;
 }
 const hook = sessionOpenHook(new AttachmentStore("/tmp/paseo-session-hook-unused"));
-const refresh = vi.fn(async (): Promise<{ agent: { labels: Record<string, string> } }> => ({
+const refresh = vi.fn(async (): Promise<{ agent: { labels: Record<string, string> } } | null> => ({
   agent: { labels },
 }));
-const paseo = { agents: { ref: vi.fn(() => ({ refresh })) } };
+const refetch = vi.fn(async () => ({ agent: { labels } }));
+const paseo = { agents: { ref: vi.fn(() => ({ refresh, timeline: { refetch } })) } };
 afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -49,6 +50,12 @@ it("gives a valid worker only its parent's attachment tool", async () => {
   const result = await hook({ request: request({ "paseo.parent-agent-id": "parent" }) }, { paseo });
   expect(result?.tools.map((tool) => tool.name)).toEqual([ATTACHMENTS_TOOL]);
   expect(paseo.agents.ref).toHaveBeenCalledWith("parent");
+});
+it("reads the parent snapshot from its timeline when absent from the directory", async () => {
+  refresh.mockResolvedValueOnce(null);
+  const result = await hook({ request: request({ "paseo.parent-agent-id": "parent" }) }, { paseo });
+  expect(refetch).toHaveBeenCalledWith({ limit: 1 });
+  expect(result?.tools.map((tool) => tool.name)).toEqual([ATTACHMENTS_TOOL]);
 });
 it.each([
   [undefined, "missing input label"],

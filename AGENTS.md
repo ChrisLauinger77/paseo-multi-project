@@ -8,7 +8,7 @@ Read [docs/architecture.md](docs/architecture.md) for the execution flow and [do
 
 - `client/screen.tsx` composes the screen and owns SDK subscriptions; `client/form.ts` owns form state and retry identity. Keep browser DOM/file APIs behind the platform checks in `client/web.ts`; native UI uses the host SDK.
 - `client/agent-defaults-screen.tsx` edits host defaults. `client/agent-config.ts` owns option discovery and validation, and `client/agent-options.tsx` supplies controls shared by the settings and task forms.
-- `server/tasks.ts` validates launches, creates coordinators and derives the task list from agent records. `server/archive.ts` handles task/worker archival through agent APIs; `server/workspace-cleanup.ts` handles optional empty Local workspace archival.
+- `server/tasks.ts` validates launches and resolves attachments. `client/tasks.ts` creates coordinators under No project and derives the task list from agent records. `client/archive.ts` handles task and worker archival through agent APIs. `client/workspace-cleanup.ts` handles optional empty Local workspace archival.
 - `server/attachments.ts` owns durable file copies and integrity checks; `server/attachment-tool.ts` supplies task-scoped lookup. `server/discovery.ts` supplies coordinator-only project discovery.
 - `shared/contracts.ts` owns labels, RPC schemas and limits. `shared/agent-defaults.ts` defines the host settings document, `shared/catalog.ts` projects the provider catalog, `shared/projects.ts` owns project naming and alphabetical ordering, and `shared/prompt.ts` owns the fixed orchestration instructions.
 - `tests/fixture.ts` supplies the isolated stock daemon and typed provider adapter used by compatibility and browser tests.
@@ -29,7 +29,7 @@ Paseo packages are pinned development dependencies; the stock host compiles and 
 
 The manifest's `requirements.paseo` declares only a minimum (`>=X.Y.0`, at the start of a minor series); never add an upper bound. Raise the minimum only when the plugin starts relying on an API or behavior that older Paseo releases lack, and verify the new minimum series. When a new Paseo minor or beta release appears, run typecheck, lint, compatibility and browser tests against it in a separate installation and record the result in `docs/validation.md`; fix incompatibilities in a plugin release instead of capping the range. README and overview list tested versions separately from the minimum.
 
-The README's Paseo badge shows only the manifest's current minimum (**>=0.15**). Update the badge together with the manifest whenever the minimum is raised.
+The README's Paseo badge shows only the manifest's current minimum (**>=0.22**). Update the badge together with the manifest whenever the minimum is raised.
 
 ## Checks
 

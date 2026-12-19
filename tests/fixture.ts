@@ -1,5 +1,6 @@
 // Published Paseo test adapters are used only in integration tests, never in plugin runtime code.
 import { createTestPaseoDaemon } from "../node_modules/@getpaseo/server/dist/server/server/test-utils/paseo-daemon.js";
+import { launchTask } from "../client/tasks";
 import { createTestAgentClient } from "../node_modules/@getpaseo/server/dist/server/server/test-utils/fake-agent-client.js";
 import type {
   AgentClient,
@@ -17,13 +18,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import {
-  launchRpc,
-  launchSchema,
-  TASK_LABEL,
-  PLUGIN_LABEL,
-  type TaskLaunch,
-} from "../shared/contracts";
+import { validateLaunchRpc, TASK_LABEL, PLUGIN_LABEL, type TaskLaunch } from "../shared/contracts";
 // The stock test host version follows the package pin, so dependency updates need no test edits.
 export const PASEO_VERSION: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -182,6 +177,7 @@ export async function fixture(
     driver = new DaemonClient({
       url: `ws://127.0.0.1:${daemon.port}/ws`,
       appVersion: PASEO_VERSION,
+      capabilities: { projectless_workspaces: true, workspace_archive_warnings: true },
     });
     await driver.connect();
     const plugin = (await driver.listPlugins()).find((p) => p.id === "paseo-multi-project");
@@ -226,8 +222,10 @@ export async function fixture(
     };
     const rpc = async (method: string, input: unknown) =>
       driver!.invokePluginRpc("paseo-multi-project", method, input);
+    const validate = async (input: TaskLaunch) =>
+      validateLaunchRpc.output.parse(await rpc(validateLaunchRpc.name, input));
     async function launch(input: TaskLaunch = request) {
-      const result = launchRpc.output.parse(await rpc(launchRpc.name, launchSchema.parse(input)));
+      const result = await launchTask(input, paseo, validate);
       if ("retryWithNewIdentity" in result) throw new Error(result.error);
       return result;
     }
@@ -269,6 +267,7 @@ export async function fixture(
       projects,
       request,
       launch,
+      validate,
       rpc,
       tools,
       launches,

@@ -1,13 +1,6 @@
-import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { listTaskAgents } from "./tasks";
+import { listTaskAgents, type TaskApi } from "./tasks";
 
-type PaseoApi = PluginHandlerContext["paseo"];
-
-export async function archiveEmptyWorkspaces(
-  workspaceIds: Set<string>,
-  paseo: PaseoApi,
-  options: { requireNoAgents?: boolean } = {},
-) {
+export async function archiveEmptyWorkspaces(workspaceIds: Set<string>, paseo: TaskApi) {
   const errors: string[] = [];
   for (const workspaceId of workspaceIds) {
     let name = workspaceId;
@@ -16,7 +9,7 @@ export async function archiveEmptyWorkspaces(
       const snapshot = await workspace.refresh();
       // Require explicit proof that workspace archival cannot remove a managed checkout.
       if (
-        !snapshot ||
+        !snapshot?.projectId ||
         (snapshot.workspaceKind !== "directory" && snapshot.workspaceKind !== "local_checkout") ||
         snapshot.project?.checkout.isPaseoOwnedWorktree !== false ||
         snapshot.gitRuntime?.isPaseoOwnedWorktree === true ||
@@ -32,15 +25,8 @@ export async function archiveEmptyWorkspaces(
       // Re-read after agent archival, including hidden agents and every page.
       const agents = await listTaskAgents(paseo, {
         includeInternal: true,
-        ...(options.requireNoAgents ? { includeArchived: true } : {}),
       });
-      if (
-        agents.some(
-          (agent) =>
-            agent.workspaceId === workspaceId && (options.requireNoAgents || !agent.archivedAt),
-        )
-      )
-        continue;
+      if (agents.some((agent) => agent.workspaceId === workspaceId && !agent.archivedAt)) continue;
       const result = await workspace.archive();
       if (result.error || !result.archivedAt)
         throw new Error(result.error || "Workspace archival was not confirmed.");

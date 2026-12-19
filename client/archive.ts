@@ -1,11 +1,8 @@
-import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { TASK_LABEL, type TaskArchive, type TaskArchiveResult } from "../shared/contracts";
-import { listTaskAgents } from "./tasks";
+import { listTaskAgents, type TaskApi } from "./tasks";
 import { archiveEmptyWorkspaces } from "./workspace-cleanup";
 
-type PaseoApi = PluginHandlerContext["paseo"];
-
-export async function archiveTask(input: TaskArchive, paseo: PaseoApi): Promise<TaskArchiveResult> {
+export async function archiveTask(input: TaskArchive, paseo: TaskApi): Promise<TaskArchiveResult> {
   const coordinator = paseo.agents.ref(input.agentId);
   const snapshot = (await coordinator.refresh())?.agent;
   if (

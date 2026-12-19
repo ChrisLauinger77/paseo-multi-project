@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useRpc } from "@getpaseo/plugin/client";
+import { usePaseo } from "@getpaseo/plugin/client";
 import { Modal, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { archiveRpc, type TaskSummary } from "../shared/contracts";
+import { archiveTask } from "./archive";
+import type { TaskSummary } from "./tasks";
 
 export function ArchiveTask({
   task,
@@ -14,7 +15,7 @@ export function ArchiveTask({
   theme: PluginScreenProps["theme"];
   onArchived(workspaceCleanupErrors: string[]): void;
 }) {
-  const archive = useRpc(archiveRpc);
+  const paseo = usePaseo();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +29,10 @@ export function ArchiveTask({
     setPending(true);
     setError(null);
     try {
-      const result = await archive({ agentId: task.id, archiveWorkers, archiveEmptyWorkspaces });
+      const result = await archiveTask(
+        { agentId: task.id, archiveWorkers, archiveEmptyWorkspaces },
+        paseo,
+      );
       setOpen(false);
       onArchived(result.workspaceCleanupErrors || []);
     } catch (error) {
@@ -69,7 +73,7 @@ export function ArchiveTask({
           </Text>
           <SettingsSwitch
             label="Archive empty Local workspaces"
-            hint="Also hide this task's Local workspaces when they have no active agents, terminals or services. Shared workspaces and managed worktrees are kept."
+            hint="Keep No project workspaces, managed worktrees and any Local workspace still in use."
             value={archiveEmptyWorkspaces}
             onValueChange={setArchiveEmptyWorkspaces}
             disabled={pending}

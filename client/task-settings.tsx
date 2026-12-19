@@ -95,8 +95,9 @@ export function TaskSettings({
         ) : null}
       </View>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        The coordinator runs under No project.{" "}
         {canWorktree
-          ? "Local uses existing checkouts. Worktree creates a separate Git checkout per project."
+          ? "Workers use existing checkouts for Local or separate Git checkouts for Worktree."
           : "Worktree requires every selected project to be a Git repository."}
       </Text>
       {config ? (
