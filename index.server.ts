@@ -31,6 +31,7 @@ export default function contribute(server: PluginServerContext) {
   const removeCreate = server.addHook("agent.create.before", verifyCoordinatorDirectory);
   const removeOpen = server.addHook("agent.open.before", sessionOpenHook(attachments));
   return () => {
+    launches.dispose();
     removeCreate();
     removeOpen();
   };

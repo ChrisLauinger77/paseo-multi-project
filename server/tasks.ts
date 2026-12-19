@@ -10,6 +10,7 @@ import {
   PLUGIN_LABEL,
   INPUT_LABEL,
   RUN_METADATA,
+  LAUNCH_METADATA,
   type CancelRequest,
   type CancelResult,
   CANCELLED_METADATA,
@@ -27,7 +28,6 @@ import { readFeatures } from "./catalog";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Workspace = Awaited<ReturnType<Paseo["workspaces"]["list"]>>["entries"][number];
-const LAUNCH_METADATA = "multi-project.launch";
 const claim = z.object({ runId: z.uuid(), directory: z.string() });
 
 // The host has resolved the actual workspace, and this hook runs inside
@@ -207,48 +207,105 @@ export async function createCoordinator(
   }
 }
 
-// A live request is protected until it settles. A restart loses this local
-// optimization, so correctness also relies on the daemon registration check.
-export function coordinatorLaunches(store: AttachmentStore) {
-  const active = new Set<string>();
-  return {
-    async create(request: CoordinatorRequest, paseo: Paseo): Promise<CoordinatorResult> {
-      const id = request.task.id;
-      if (active.has(id))
-        throw new Error("Coordinator creation is still pending. Retry this task.");
-      active.add(id);
-      try {
-        return await createCoordinator(request, paseo, store);
-      } finally {
-        active.delete(id);
-      }
-    },
-    async cancel(
-      { runId, workspace: snapshot }: CancelRequest,
-      paseo: Paseo,
-    ): Promise<CancelResult> {
-      if (active.has(runId)) return "pending";
-      active.add(runId);
-      try {
-        const workspace = await coordinatorWorkspace(snapshot, runId, paseo);
-        await workspace.setMetadata({ [CANCELLED_METADATA]: true });
-        const metadata = workspace.current()?.metadata;
-        if (metadata?.[RUN_METADATA] !== runId || metadata[CANCELLED_METADATA] !== true)
-          throw new Error("Launch cancellation was not confirmed.");
+// The 0.22 SDK turns metadata rejections into plain Errors. Prefer a
+// structured signal when available and keep the text fallback entity-specific.
+function missing(error: unknown, entity: "Agent" | "Workspace", id: string) {
+  if (!error || typeof error !== "object") return false;
+  if ("code" in error && typeof error.code === "string")
+    return error.code.toUpperCase() === `${entity.toUpperCase()}_NOT_FOUND`;
+  if ("name" in error && error.name === `${entity}NotFoundError`) return true;
+  if (!(error instanceof Error) || error.name !== "Error") return false;
+  const message = error.message
+    .replace(id, "")
+    .replace(/[:.]/g, " ")
+    .trim()
+    .replace(/ +/g, " ")
+    .toLowerCase();
+  const kind = entity.toLowerCase();
+  return [
+    `${kind} not found`,
+    `${kind} does not exist`,
+    `no such ${kind}`,
+    `unknown ${kind}`,
+  ].includes(message);
+}
 
-        // On Paseo 0.22 agent metadata writes queue behind creation for this
-        // ID. Any creation queued later must pass the cancellation hook above.
-        try {
-          await paseo.agents.ref(runId).setMetadata({});
-          return "registered";
-        } catch (error) {
-          if (error instanceof Error && error.message === `Agent not found: ${runId}`)
-            return "cancelled";
-          throw error;
-        }
-      } finally {
-        active.delete(runId);
-      }
+async function cancelCoordinator(
+  { runId, workspace: snapshot }: CancelRequest,
+  paseo: Paseo,
+): Promise<CancelResult> {
+  let workspace;
+  if (snapshot) {
+    try {
+      workspace = await coordinatorWorkspace(snapshot, runId, paseo);
+      await workspace.setMetadata({ [CANCELLED_METADATA]: true });
+      const metadata = workspace.current()?.metadata;
+      if (metadata?.[RUN_METADATA] !== runId || metadata[CANCELLED_METADATA] !== true)
+        throw new Error("Launch cancellation was not confirmed.");
+    } catch (error) {
+      if (!missing(error, "Workspace", snapshot.id)) throw error;
+      workspace = undefined;
+    }
+  }
+
+  // This mutation queues behind registration on Paseo 0.22. It also removes
+  // a placement claim left on a coordinator created while hooks were unloaded.
+  try {
+    await paseo.agents.ref(runId).setMetadata(workspace ? { [LAUNCH_METADATA]: null } : {});
+  } catch (error) {
+    if (!missing(error, "Agent", runId)) throw error;
+    return workspace ? "cancelled" : "gone";
+  }
+  if (workspace) {
+    try {
+      await workspace.setMetadata({ [CANCELLED_METADATA]: null });
+    } catch {
+      // The app retries this repair after verifying the registered agent.
+      console.warn(`Could not clear cancellation for coordinator ${runId}.`);
+    }
+  }
+  return "registered";
+}
+
+// Only suppress overlapping calls within this plugin instance. A timeout
+// releases the caller, never the workspace or the daemon's idempotency keys.
+export function coordinatorLaunches(store: AttachmentStore, waitMs = 15_000) {
+  const active = new Map<string, () => void>();
+  let disposed = false;
+
+  async function bounded<T>(id: string, pending: T, operation: () => Promise<T>): Promise<T> {
+    if (disposed || active.has(id)) return pending;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<T>((resolve) => {
+      const expire = () => resolve(pending);
+      active.set(id, expire);
+      timer = setTimeout(expire, waitMs);
+    });
+    try {
+      return await Promise.race([operation(), timeout]);
+    } finally {
+      clearTimeout(timer);
+      active.delete(id);
+    }
+  }
+
+  return {
+    create(request: CoordinatorRequest, paseo: Paseo) {
+      return bounded<CoordinatorResult>(
+        request.task.id,
+        { pending: true, workspaceId: request.workspace.id },
+        () => createCoordinator(request, paseo, store),
+      );
+    },
+    cancel(request: CancelRequest, paseo: Paseo) {
+      return bounded<CancelResult>(request.runId, "pending", () =>
+        cancelCoordinator(request, paseo),
+      );
+    },
+    dispose() {
+      disposed = true;
+      for (const expire of active.values()) expire();
+      active.clear();
     },
   };
 }

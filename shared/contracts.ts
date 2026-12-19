@@ -122,6 +122,7 @@ export function deriveTitle(task: string) {
 }
 
 export const RUN_METADATA = "multi-project.run";
+export const LAUNCH_METADATA = "multi-project.launch";
 export const CANCELLED_METADATA = "multi-project.cancelled";
 // Pass the SDK snapshot through unchanged. Validate only placement, the
 // directory used by workspace.agents.create(), and our own metadata.
@@ -137,6 +138,7 @@ export const coordinatorRpc = defineRpc({
   input: z.object({ task: launchSchema, workspace: coordinatorWorkspaceSchema }),
   output: z.union([
     z.object({ agentId: z.string(), workspaceId: z.string() }),
+    z.object({ pending: z.literal(true), workspaceId: z.string() }),
     z.object({ error: z.string(), workspaceId: z.string(), cancelled: z.literal(true).optional() }),
   ]),
 });
@@ -144,14 +146,15 @@ export type CoordinatorRequest = z.infer<typeof coordinatorRpc.input>;
 export type CoordinatorResult = z.infer<typeof coordinatorRpc.output>;
 export const cancelLaunchRpc = defineRpc({
   name: "tasks.cancel",
-  input: z.object({ runId: z.uuid(), workspace: coordinatorWorkspaceSchema }),
-  output: z.enum(["pending", "registered", "cancelled"]),
+  // Null is only for a lost workspace reply followed by a missing directory on replay.
+  input: z.object({ runId: z.uuid(), workspace: coordinatorWorkspaceSchema.nullable() }),
+  output: z.enum(["pending", "registered", "cancelled", "gone"]),
 });
 export type CancelRequest = z.infer<typeof cancelLaunchRpc.input>;
 export type CancelResult = z.infer<typeof cancelLaunchRpc.output>;
 export type TaskLaunchResult =
   | Extract<CoordinatorResult, { agentId: string }>
-  | { error: string; workspaceId: string; retryWithNewIdentity: true };
+  | { error: string; workspaceId: string | null; retryWithNewIdentity: true };
 export const featuresRpc = defineRpc({
   name: "features.read",
   input: z.object({ config: agentConfigSchema, cwd: z.string().optional() }),

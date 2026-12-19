@@ -1,5 +1,15 @@
 # Validation
 
+## Bounded startup and recovery after archival — 2026-12-19
+
+On stock Paseo 0.22.0, the isolated provider stayed blocked until the test released it. The test used a one-second wait in place of the production 15 seconds. Creation and cancellation returned pending, a second cancellation entered the same instance and disposal released that wait. An independent agent metadata write stayed unresolved while the directory existed and no coordinator was visible. Releasing the provider completed the write and recovered the original agent.
+
+The metadata error tests injected an agent-specific error name, code and alternate plain wording. A different agent ID, timeout and connection failure all left cleanup unconfirmed. The delayed-registration test verifies that the workspace cancellation flag is removed. Another test disabled the plugin on the isolated daemon, created a coordinator with its placement metadata intact, re-enabled the plugin and reconciled cancellation. Both metadata fields were cleared. Reopening the stored coordinator without a provider session restored its discovery tool.
+
+Two archival tests covered a lost coordinator request and a lost workspace reply. The first archived a known directory and checked the form’s transition to a fresh identity and a single agent. The second reproduced a missing directory on replay before the workspace ID reached the app. A pending registration check prevented the reset until a subsequent check confirmed absence.
+
+The Node 22.24.0 run passed 31 unit tests, 46 daemon compatibility tests (115.85 seconds) and seven Chromium tests (48.0 seconds). Typecheck, lint, formatting and the 39-file package dry run passed. The separate 20 MiB image test delivered eight images with a 2,176-byte coordinator request. No paid provider, native device or live relay was used.
+
 ## Coordinator registration and retry after plugin reload — 2026-12-19
 
 The current launch flow supersedes the earlier submission markers and five-minute grace period described below. Tests on stock Paseo 0.22.0 paused the test provider inside session creation, before the coordinator was visible. While startup was paused, retries with the app clock shifted an hour forward and backward preserved the workspace and the same launch ID. The test simulated clock changes without waiting five minutes.
