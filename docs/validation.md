@@ -1,5 +1,15 @@
 # Validation
 
+## Release 0.2.2 preflight — 2026-12-23
+
+On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. npm reported 16 vulnerabilities in the development dependency tree and none with `npm audit --omit=dev`.
+
+All 30 unit tests and 23 compatibility tests passed against stock Paseo 0.22.4. All eight browser tests passed (46.5 seconds) with Chrome Headless Shell . The new test empties the provider snapshots sent to the app and checks that Agent defaults still lists providers through the server RPC. It timed out with the previous settings screen code. The app's switch to such a connection was traced in its bundle and not exercised in the desktop app.
+
+Before the version bump, the same fix also passed typecheck, all 30 unit, 23 compatibility and eight browser tests in a separate stock Paseo 0.15.0 installation with Node 24.24.0. Versions between 0.15.0 and 0.22.4 were not rerun. Tests used isolated daemons and deterministic providers. No paid provider smoke or native device tests ran.
+
+The package dry run included 37 files covering the manifest, both entry points, 27 runtime modules, the overview and both declared assets. The stock daemon loaded the packed source without development dependencies. The interface is unchanged, so the listing screenshot remains current. The Paseo minimum remains `>=0.15.0`. Provider data delivery and attachment retention are unchanged.
+
 ## Release 0.2.1 preflight — 2026-12-23
 
 On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. npm reported 16 vulnerabilities in the development dependency tree and none with `npm audit --omit=dev`.
