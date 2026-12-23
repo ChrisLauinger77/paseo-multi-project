@@ -36,6 +36,20 @@ it("keeps Worktree selection for Git projects and switches to Local for non-Git 
   f.toggleProject({ ...project, projectId: "notes", projectKind: "non_git" });
   expect(f.getState().isolation).toBe("local");
 });
+it("starts with the default isolation and keeps the user's choice", () => {
+  const f = ready();
+  const notes = { ...project, projectId: "notes", projectKind: "non_git" as const };
+  f.setDefaultIsolation("worktree");
+  expect(f.getState().isolation).toBe("worktree");
+  f.toggleProject(notes);
+  expect(f.getState().isolation).toBe("local");
+  f.toggleProject(notes);
+  expect(f.getState().isolation).toBe("worktree");
+  f.setIsolation("local");
+  f.toggleProject(notes);
+  f.toggleProject(notes);
+  expect(f.getState().isolation).toBe("local");
+});
 it("retains inputs and the same request identity after a lost response", async () => {
   const f = ready();
   let calls = 0;
@@ -51,8 +65,10 @@ it("retains inputs and the same request identity after a lost response", async (
   expect(await f.submit(client)).toBeNull();
   expect(f.getState().error).toBe("Disconnected after creation");
   expect(f.getState().task).toBe("Update tests");
+  f.setDefaultIsolation("worktree");
   expect(await f.submit(client)).toEqual({ agentId: "coordinator", workspaceId: "workspace" });
   expect(requests[0]).toBe(requests[1]);
+  expect(requests[1]).toMatchObject({ isolation: "local" });
 });
 it("blocks duplicate submission and edits during pending creation", async () => {
   const f = ready();

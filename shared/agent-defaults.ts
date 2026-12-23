@@ -1,6 +1,6 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
-import { agentConfigSchema } from "./contracts";
+import { agentConfigSchema, isolationSchema } from "./contracts";
 
 export const agentDefaults = defineSettings({
   id: "agent-defaults",
@@ -8,6 +8,7 @@ export const agentDefaults = defineSettings({
   version: 1,
   schema: z.object({
     providers: z.record(z.string().min(1), agentConfigSchema.omit({ provider: true })).default({}),
+    isolation: isolationSchema.default("local"),
   }),
 });
 

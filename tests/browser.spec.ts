@@ -78,9 +78,9 @@ for (const compact of [false, true]) {
         return { revision: result.revision, ...agentDefaults.schema.parse(result.values) };
       }
       async function writeDefaults(providers: ProviderDefaults) {
-        const { revision } = await readDefaults();
+        const { revision, isolation } = await readDefaults();
         const result = settings.write.output.parse(
-          await f.rpc(settings.write.name, { revision, values: { providers } }),
+          await f.rpc(settings.write.name, { revision, values: { providers, isolation } }),
         );
         if (result.status !== "saved") throw new Error(result.error);
         return result.revision;
@@ -145,8 +145,16 @@ for (const compact of [false, true]) {
       const feature = page.getByRole("switch", { name: "Test feature" });
       const save = page.getByRole("button", { name: "Save", exact: true });
       const remove = page.getByRole("button", { name: "Remove saved default" });
+      const defaultIsolation = page.getByRole("combobox", {
+        name: "Default isolation",
+        exact: true,
+      });
+      await expect(defaultIsolation).toHaveValue("local");
+      await defaultIsolation.selectOption("worktree");
+      await expect.poll(async () => (await readDefaults()).isolation).toBe("worktree");
       await provider.selectOption("codex");
       await mode.selectOption("full-access");
+      await expect(defaultIsolation).toBeDisabled();
       await thinking.selectOption("high");
       await expect(feature).not.toBeChecked();
       await feature.click();
@@ -156,7 +164,8 @@ for (const compact of [false, true]) {
       await model.selectOption("sonnet");
       await save.click();
       await expect(remove).toBeVisible();
-      const { providers: saved } = await readDefaults();
+      const { providers: saved, isolation: savedIsolation } = await readDefaults();
+      expect(savedIsolation).toBe("worktree");
       expect(saved).toEqual({
         codex: {
           model: "gpt-5.4-mini",
@@ -194,6 +203,10 @@ for (const compact of [false, true]) {
       await writeDefaults(updated);
 
       await page.goto(taskUrl);
+      const isolation = page.getByRole("combobox", { name: "Isolation", exact: true });
+      await expect(isolation).toHaveValue("worktree");
+      // Picking Local for one task leaves the saved default alone.
+      await isolation.selectOption("local");
       await provider.selectOption("claude");
       await expect(model).toHaveValue("haiku");
       await provider.selectOption("codex");
@@ -223,6 +236,8 @@ for (const compact of [false, true]) {
       await launch.click();
       await expect.poll(() => launchRequests.length).toBe(2);
       expect(launchRequests[1]).toEqual(launchRequests[0]);
+      expect(launchRequests[1]!.isolation).toBe("local");
+      expect((await readDefaults()).isolation).toBe("worktree");
       expect(launchRequests[1]!.config).toEqual({
         ...updated.codex,
         provider: "codex",

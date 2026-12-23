@@ -8,6 +8,7 @@ import {
   AgentProviderSelect,
   agentFieldGrid,
   agentFieldStyle,
+  isolationOptions,
 } from "./agent-options";
 import type { TaskAgentConfig, TaskCatalog, TaskFeatures } from "../shared/contracts";
 
@@ -65,10 +66,7 @@ export function TaskSettings({
             theme={theme}
             label="Isolation"
             value={isolation}
-            options={[
-              { value: "local", label: "Local" },
-              { value: "worktree", label: "Worktree" },
-            ]}
+            options={isolationOptions}
             onValueChange={setIsolation}
             disabled={pending || !canWorktree}
           />

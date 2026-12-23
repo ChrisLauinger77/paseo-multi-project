@@ -64,6 +64,8 @@ export const importAttachmentRpc = defineRpc({
   output: attachmentSchema,
 });
 
+export const isolationSchema = z.enum(["local", "worktree"]);
+export type Isolation = z.infer<typeof isolationSchema>;
 export const launchSchema = z
   .object({
     id: z.uuid(),
@@ -73,7 +75,7 @@ export const launchSchema = z
       .max(100000)
       .refine((value) => Boolean(value.trim()), "Enter a task"),
     projects: z.array(projectSchema).min(1).max(100),
-    isolation: z.enum(["local", "worktree"]),
+    isolation: isolationSchema,
     config: agentConfigSchema,
     attachments: z.array(attachmentSchema).max(MAX_ATTACHMENTS).optional(),
   })

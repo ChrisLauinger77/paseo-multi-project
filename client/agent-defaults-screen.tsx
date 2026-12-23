@@ -9,7 +9,12 @@ import { catalogProviders } from "../shared/catalog";
 import type { TaskAgentConfig } from "../shared/contracts";
 import { projectName, sortProjects } from "../shared/projects";
 import { catalogOptionError, initialAgentConfig, useAgentFeatures } from "./agent-config";
-import { AgentModelSelect, AgentOptions, AgentProviderSelect } from "./agent-options";
+import {
+  AgentModelSelect,
+  AgentOptions,
+  AgentProviderSelect,
+  isolationOptions,
+} from "./agent-options";
 import { CompactSelect } from "./compact-select";
 
 const readAgentDefaults = settingsRpc(agentDefaults.id).read;
@@ -83,7 +88,7 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
         },
       };
       if (remove) delete defaults[providerId];
-      if (await settings.save({ providers: defaults }, revision)) {
+      if (await settings.save({ ...values, providers: defaults }, revision)) {
         setDraft(null);
         if (remove && !standardConfig) setProviderId("");
       }
@@ -116,9 +121,47 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
     }
   }
 
+  const saveFailure =
+    retryError || settings.saveError ? (
+      <>
+        <Text accessibilityRole="alert" style={errorStyle}>
+          {retryError ?? settings.saveError}
+        </Text>
+        {draft ? (
+          <SettingsAction
+            label="Save your draft over this provider’s current settings"
+            actionLabel="Retry save"
+            disabled={!canSave}
+            onPress={() => void save("retry")}
+          />
+        ) : (
+          <SettingsAction
+            label="Saved configuration"
+            actionLabel="Reload saved values"
+            disabled={saving}
+            onPress={() => {
+              setRetryError(null);
+              void settings.reload();
+            }}
+          />
+        )}
+      </>
+    ) : null;
+
   return (
     <SettingsSection title="Agent defaults" testID="multi-project-agent-defaults">
       <View style={{ gap: 12 }}>
+        <CompactSelect
+          theme={theme}
+          label="Default isolation"
+          value={settings.values.isolation}
+          options={isolationOptions}
+          disabled={saving || Boolean(draft)}
+          onValueChange={(isolation) =>
+            void settings.save({ ...settings.values, isolation }, settings.revision)
+          }
+        />
+        {config ? null : saveFailure}
         {catalog.isPending ? <Loading /> : null}
         {catalog.error ? (
           <>
@@ -240,31 +283,7 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
                 ) : null}
               </>
             ) : null}
-            {retryError || settings.saveError ? (
-              <>
-                <Text accessibilityRole="alert" style={errorStyle}>
-                  {retryError ?? settings.saveError}
-                </Text>
-                {draft ? (
-                  <SettingsAction
-                    label="Save your draft over this provider’s current settings"
-                    actionLabel="Retry save"
-                    disabled={!canSave}
-                    onPress={() => void save("retry")}
-                  />
-                ) : (
-                  <SettingsAction
-                    label="Saved configuration"
-                    actionLabel="Reload saved values"
-                    disabled={saving}
-                    onPress={() => {
-                      setRetryError(null);
-                      void settings.reload();
-                    }}
-                  />
-                )}
-              </>
-            ) : null}
+            {saveFailure}
             <SettingsAction
               label="Provider default"
               actionLabel="Save"

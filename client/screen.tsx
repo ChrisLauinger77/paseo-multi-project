@@ -23,6 +23,10 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const [form] = useState(createTaskForm);
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
   const defaults = useSettings(agentDefaults);
+  const defaultIsolation = defaults.status === "ready" ? defaults.values.isolation : null;
+  useEffect(() => {
+    if (defaultIsolation) form.setDefaultIsolation(defaultIsolation);
+  }, [form, defaultIsolation]);
   const readCatalog = useRpc(catalogRpc),
     readTasks = useRpc(tasksRpc),
     launch = useRpc(launchRpc),
