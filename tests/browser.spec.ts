@@ -324,6 +324,50 @@ for (const compact of [false, true]) {
   });
 }
 
+test("stock browser lists agent defaults when client snapshots have empty entries", async ({
+  page,
+}) => {
+  const f = await fixture(false, undefined, { additionalProviders: true });
+  try {
+    const serverId = f.daemon.daemon.getServerId();
+    const endpoint = `127.0.0.1:${f.daemon.port}`;
+    let emptied = 0;
+    await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => server.send(data));
+      server.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const envelope = JSON.parse(data.toString());
+          const message = findRpc(envelope);
+          if (message?.type === "get_providers_snapshot_response") {
+            // Connections that keep the compact wire format expose no entries to plugins.
+            delete message.payload.compactSnapshot;
+            message.payload.entries = [];
+            emptied++;
+            route.send(JSON.stringify(envelope));
+            return;
+          }
+        }
+        route.send(data);
+      });
+    });
+    await configureBrowserHost(page, serverId, endpoint);
+    await openPluginScreen(
+      page,
+      `http://${endpoint}/settings/hosts/${serverId}/plugins/paseo-multi-project/agent-defaults`,
+      "multi-project-agent-defaults",
+    );
+    const provider = page.getByRole("combobox", { name: "Provider", exact: true });
+    await provider.selectOption("claude");
+    await expect(page.getByRole("combobox", { name: "Model", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(emptied).toBeGreaterThan(0);
+  } finally {
+    await f.close();
+  }
+});
+
 test("stock browser uses project context and chosen values for provider options", async ({
   page,
 }) => {
@@ -938,7 +982,11 @@ type BrowserRpc =
       page?: object;
     }
   | { type: "fetch_agents_response"; payload: { requestId: string } }
-  | { type: "agent_update" };
+  | { type: "agent_update" }
+  | {
+      type: "get_providers_snapshot_response";
+      payload: { entries: unknown[]; compactSnapshot?: unknown };
+    };
 
 function findRpc(value: unknown): BrowserRpc | undefined {
   if (!value || typeof value !== "object") return;
@@ -950,6 +998,7 @@ function findRpc(value: unknown): BrowserRpc | undefined {
       "fetch_agents_request",
       "fetch_agents_response",
       "agent_update",
+      "get_providers_snapshot_response",
     ].includes(record.type as string)
   )
     return value as BrowserRpc;

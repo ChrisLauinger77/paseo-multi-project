@@ -5,8 +5,7 @@ import { type PluginSurfaceProps, usePaseo, useRpc, useSettings } from "@getpase
 import { Loading, SettingsAction, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
-import { catalogProviders } from "../shared/catalog";
-import type { TaskAgentConfig } from "../shared/contracts";
+import { providersRpc, type TaskAgentConfig } from "../shared/contracts";
 import { projectName, sortProjects } from "../shared/projects";
 import { catalogOptionError, initialAgentConfig, useAgentFeatures } from "./agent-config";
 import {
@@ -22,10 +21,12 @@ const readAgentDefaults = settingsRpc(agentDefaults.id).read;
 export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(agentDefaults);
   const readSaved = useRpc(readAgentDefaults);
+  const readProviders = useRpc(providersRpc);
   const paseo = usePaseo();
   const catalog = useQuery({
     queryKey: ["providers"],
-    queryFn: async () => catalogProviders(await paseo.providers.waitForReady()),
+    // Client-side snapshots can arrive with empty entries, depending on the app connection.
+    queryFn: async () => (await readProviders({})).providers,
     retry: false,
   });
   const [providerId, setProviderId] = useState("");
