@@ -97,22 +97,25 @@ export const launchSchema = z
   );
 export type TaskLaunch = z.infer<typeof launchSchema>;
 const optionSchema = z.object({ id: z.string(), label: z.string() });
+const providersSchema = z.array(
+  z.object({
+    id: z.string(),
+    label: z.string(),
+    status: z.string(),
+    error: z.string().optional(),
+    modes: z.array(optionSchema),
+    models: z.array(optionSchema.extend({ thinkingOptions: z.array(optionSchema) })),
+  }),
+);
+export const providersRpc = defineRpc({
+  name: "providers.read",
+  input: z.object({}),
+  output: z.object({ providers: providersSchema }),
+});
 export const catalogRpc = defineRpc({
   name: "catalog.read",
   input: z.object({}),
-  output: z.object({
-    projects: z.array(projectSchema),
-    providers: z.array(
-      z.object({
-        id: z.string(),
-        label: z.string(),
-        status: z.string(),
-        error: z.string().optional(),
-        modes: z.array(optionSchema),
-        models: z.array(optionSchema.extend({ thinkingOptions: z.array(optionSchema) })),
-      }),
-    ),
-  }),
+  output: z.object({ projects: z.array(projectSchema), providers: providersSchema }),
 });
 export const launchRpc = defineRpc({
   name: "tasks.launch",
