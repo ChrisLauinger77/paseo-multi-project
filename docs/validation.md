@@ -1,5 +1,13 @@
 # Validation
 
+## Release 0.2.1 preflight — 2026-12-23
+
+On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. npm reported 16 vulnerabilities in the development dependency tree and none with `npm audit --omit=dev`.
+
+All 30 unit tests and 23 compatibility tests passed against stock Paseo 0.22.4. All seven browser tests passed (42.9 seconds) with Chrome Headless Shell 161.0.8219.4. They cover saving the default isolation, starting a task form with it, overriding it for one task and keeping that choice on a launch retry. Tests used isolated daemons and deterministic providers. No paid provider smoke or native device tests ran.
+
+The package dry run included 37 files covering the manifest, both entry points, 27 runtime modules, the overview and both declared assets. The stock daemon loaded the packed source without development dependencies. The listing screenshot still matches the desktop form with sample data. The Paseo minimum remains `>=0.15.0`. Provider data delivery and attachment retention are unchanged.
+
 ## Release 0.2.0 preflight — 2026-12-14
 
 On macOS arm64 with Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. npm reported 12 vulnerabilities in the development dependency tree and none with `npm audit --omit=dev`.
