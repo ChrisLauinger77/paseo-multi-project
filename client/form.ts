@@ -1,4 +1,5 @@
 import type {
+  Isolation,
   TaskAgentConfig,
   TaskLaunch,
   TaskLaunchResult,
@@ -11,7 +12,7 @@ export interface TaskFormState {
   attachmentPending: boolean;
   attachmentError: string | null;
   projects: TaskProject[];
-  isolation: "local" | "worktree";
+  isolation: Isolation;
   config: TaskAgentConfig | null;
   pending: boolean;
   error: string | null;
@@ -31,10 +32,13 @@ export function createTaskForm() {
     result: null,
   };
   const listeners = new Set<() => void>();
+  let preferredIsolation: Isolation | null = null;
   let attempt: { fingerprint: string; request: TaskLaunch } | undefined;
   function publish(patch: Partial<TaskFormState>) {
     state = { ...state, ...patch };
-    if (!state.projects.every((p) => p.projectKind === "git")) state.isolation = "local";
+    state.isolation = state.projects.every((p) => p.projectKind === "git")
+      ? (preferredIsolation ?? "local")
+      : "local";
     for (const listener of listeners) listener();
   }
   function edit(patch: Partial<TaskFormState>) {
@@ -60,8 +64,15 @@ export function createTaskForm() {
     setConfig(config: TaskAgentConfig | null) {
       edit({ config });
     },
-    setIsolation(isolation: "local" | "worktree") {
-      edit({ isolation });
+    setIsolation(isolation: Isolation) {
+      if (state.pending) return;
+      preferredIsolation = isolation;
+      edit({});
+    },
+    setDefaultIsolation(isolation: Isolation) {
+      if (preferredIsolation) return;
+      preferredIsolation = isolation;
+      publish({});
     },
     clearProjects() {
       edit({ projects: [] });
@@ -86,6 +97,8 @@ export function createTaskForm() {
         !state.config
       )
         return null;
+      // A default that loads late must not change the request identity of a retry.
+      preferredIsolation ??= state.isolation;
       const input = {
         task: state.task,
         attachments: state.attachments,
