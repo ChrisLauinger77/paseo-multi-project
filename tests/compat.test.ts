@@ -342,6 +342,21 @@ async function deadline<T>(promise: Promise<T>, label: string): Promise<T> {
   }
 }
 
+test("names the coordinator and its workspace after the first line of the task", async () => {
+  const f = await fixture();
+  try {
+    const input = { ...f.request, task: "  Update the   login flow\nKeep the old route." };
+    const coordinator = await f.launch(input);
+    expect(await f.launch(input)).toEqual(coordinator);
+    const workspace = (await f.paseo.workspaces.ref(coordinator.workspaceId).refresh())!;
+    expect(workspace.title).toBe("Update the login flow");
+    const agent = (await f.paseo.agents.ref(coordinator.agentId).refresh())!.agent;
+    expect(agent.title).toBe("Update the login flow");
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
 test("a clean distributable loads without the plugin's development node_modules", async () => {
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");

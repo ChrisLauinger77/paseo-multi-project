@@ -1,5 +1,9 @@
 # Validation
 
+## Coordinator workspace title — 2026-12-24
+
+On macOS arm64 with Node 22.23.2 (CI pins 22.24.0) and npm 10.9.8, formatting, typecheck, lint and the format check passed. All 30 unit tests, 24 compatibility tests and eight browser tests passed against stock Paseo 0.22.4 with Chrome Headless Shell 161.0.8219.4. The same source passed typecheck and the same tests in a separate Paseo 0.15.0 installation. Versions between them were not rerun. The new compatibility test checks the workspace and coordinator titles and an unchanged launch retry. No paid provider smoke or native device tests ran.
+
 ## Release 0.2.2 preflight — 2026-12-23
 
 On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. npm reported 16 vulnerabilities in the development dependency tree and none with `npm audit --omit=dev`.
