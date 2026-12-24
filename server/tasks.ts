@@ -61,11 +61,18 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   const files = await store.resolve(input.attachments || []);
   const attachments = files.map(({ bytes: _bytes, ...file }) => file);
   // Both operations use daemon-owned idempotency; a lost RPC response can be retried unchanged.
-  const workspace = await paseo.workspaces.create({
-    source: { kind: "directory", path: home.projectRootPath, projectId: home.projectId },
-    title: deriveTitle(input.task),
+  const context = {
+    source: { kind: "directory" as const, path: home.projectRootPath, projectId: home.projectId },
     idempotencyKey: `multi-project:${input.id}:context`,
-  });
+  };
+  const workspace = await paseo.workspaces
+    .create({ ...context, title: deriveTitle(input.task) })
+    .catch((error: unknown) => {
+      // Plugin versions before 0.3.0 sent no title. The daemon rejects a different payload for a
+      // used key before creating anything, so repeat their request to resume that launch.
+      if (!String(error).includes("workspace_request_key_conflict")) throw error;
+      return paseo.workspaces.create(context);
+    });
   let creation: CreationSnapshot | undefined;
   try {
     const coordinator = await workspace.agents.create({

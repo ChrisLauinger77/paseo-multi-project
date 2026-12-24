@@ -1,5 +1,11 @@
 # Validation
 
+## Launch retry after an upgrade — 2026-12-24
+
+Version 0.3.0 added a title to the coordinator workspace request. Retrying a launch whose workspace was created by 0.2.2 therefore failed with `workspace_request_key_conflict`. Launch now repeats the request without the title after that conflict.
+
+On Linux x64 with Node 24.24.0 (CI pins 22.24.0), typecheck, 40 unit tests and 31 compatibility tests passed against stock Paseo 0.22.4 and in a separate 0.15.0 installation. All 12 browser tests, including the project list reload tests, passed on 0.15.0 and were not rerun on 0.22.4. Two new compatibility tests cover a workspace created with the old request, with and without an existing coordinator; both failed without the fix. A temporary test also ran the launch code of 0.2.2 and 0.3.0 before retrying with this version. Each retry returned the original workspace and left one workspace and one coordinator. Versions between 0.15.0 and 0.22.4, the provider smoke and native devices were not tested.
+
 ## Release 0.3.0 preflight — 2026-12-24
 
 On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. `npm audit --omit=dev` reported no vulnerabilities. All 40 unit tests and 29 compatibility tests passed against stock Paseo 0.22.4, and all 12 browser tests passed (1.0 minute) with Chrome Headless Shell 161.0.8219.4.

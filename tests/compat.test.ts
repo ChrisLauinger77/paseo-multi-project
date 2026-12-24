@@ -501,6 +501,43 @@ test("names the coordinator and its workspace after the first line of the task",
   }
 }, 60000);
 
+test.each(["workspace", "coordinator"])(
+  "resumes a launch whose %s was created before workspaces had titles",
+  async (stage) => {
+    const f = await fixture();
+    try {
+      const first = f.request.projects[0]!;
+      // The workspace request of plugin versions before 0.3.0.
+      const workspace = await f.paseo.workspaces.create({
+        source: { kind: "directory", path: first.projectRootPath, projectId: first.projectId },
+        idempotencyKey: `multi-project:${f.request.id}:context`,
+      });
+      const created = stage === "coordinator" ? await f.launch() : null;
+      const retried = await f.launch();
+      expect(retried.workspaceId).toBe(workspace.id);
+      if (created) expect(retried).toEqual(created);
+      expect((await f.paseo.workspaces.list()).entries.map(({ id }) => id)).toEqual([workspace.id]);
+      expect((await f.paseo.agents.list()).entries.map(({ agent }) => agent.id)).toEqual([
+        retried.agentId,
+      ]);
+
+      // A key used for another directory is a real conflict and still fails.
+      const id = "7d0f3f0c-9a43-4d0c-8a53-0d6f4c1f2b11";
+      const other = f.request.projects[1]!;
+      await f.paseo.workspaces.create({
+        source: { kind: "directory", path: other.projectRootPath, projectId: other.projectId },
+        idempotencyKey: `multi-project:${id}:context`,
+      });
+      await expect(f.launch({ ...f.request, id })).rejects.toThrow(
+        "workspace_request_key_conflict",
+      );
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+);
+
 test("a clean distributable loads without the plugin's development node_modules", async () => {
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
