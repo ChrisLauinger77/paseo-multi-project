@@ -60,6 +60,7 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   // Both operations use daemon-owned idempotency; a lost RPC response can be retried unchanged.
   const workspace = await paseo.workspaces.create({
     source: { kind: "directory", path: first.projectRootPath, projectId: first.projectId },
+    title: deriveTitle(input.task),
     idempotencyKey: `multi-project:${input.id}:context`,
   });
   let creation: CreationSnapshot | undefined;

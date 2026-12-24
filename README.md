@@ -48,7 +48,7 @@ The initial `--ref` selects the installed tag; it does not permanently pin all f
 1. Open **Multi-project tasks** in the sidebar or Command Center.
 2. Enter a task, optionally attach files, and select registered projects on this host. Projects are listed alphabetically by name. Search by name/path or use **Selected only** to review your selection; the project list scrolls within the form.
 3. Choose Local or Worktree and a provider/model. **Agent options** expands mode, thinking and provider-specific settings; its summary stays visible when collapsed. The same agent settings apply to the coordinator and all project workers. Worktree can be chosen before selecting projects and becomes unavailable when a selected project is not a Git repository.
-4. Select **Start task**. The normal coordinator chat opens.
+4. Select **Start task**. The normal coordinator chat opens. The coordinator and its workspace are named after the first line of the task, up to 60 characters.
 5. Return to the plugin screen for the task list, worker status and links to their chats.
 
 To save your usual settings, open **Settings → Plugins**, open the settings for **Multi-project tasks**, and choose a provider under **Agent defaults**. Save one model and set of agent options per provider, or remove that provider's saved configuration. **Default isolation** sets whether new tasks start with Local or Worktree; it is Local until you change it, and tasks with a non-Git project always use Local. Selecting a provider in a new task copies its saved settings into the form, where you can adjust them for that task. Each Paseo host stores its own defaults and shares them with connected clients. The settings survive reloads and updates and are deleted when you remove the plugin installation.
