@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
-import { Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
 import { catalogRpc, launchRpc, prepareRpc, tasksRpc } from "../shared/contracts";
@@ -20,7 +20,11 @@ import { TaskAttachments } from "./attachments";
 import { TaskSettings } from "./task-settings";
 import { createTaskRefresh } from "./task-refresh";
 
-export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
+interface TaskScreenProps extends PluginScreenProps {
+  openSettings(): void;
+}
+
+export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScreenProps) {
   const [form] = useState(createTaskForm);
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
   const defaults = useSettings(agentDefaults);
@@ -197,6 +201,7 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
         flexWrap: "wrap" as const,
       },
       link: { color: theme.colors.accent, paddingVertical: 6 },
+      settings: { marginLeft: "auto" as const, padding: 8 },
     }),
     [theme, layout.compact],
   );
@@ -229,6 +234,18 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
         <Text style={styles.heading}>New task</Text>
         <Pressable onPress={refresh} accessibilityRole="button" testID="multi-project-refresh">
           <Text style={styles.link}>Refresh</Text>
+        </Pressable>
+        <Pressable
+          // A finished launch opens the coordinator, which would interrupt settings edits.
+          disabled={state.pending}
+          onPress={openSettings}
+          accessibilityRole="button"
+          accessibilityLabel="Settings"
+          hitSlop={6}
+          style={[styles.settings, state.pending && styles.disabled]}
+          testID="multi-project-settings"
+        >
+          <Icon name="Settings" size={18} color={theme.colors.foregroundMuted} />
         </Pressable>
       </View>
       {catalog.error ? (

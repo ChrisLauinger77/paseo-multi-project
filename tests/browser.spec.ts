@@ -544,6 +544,51 @@ test("stock browser uses project context and chosen values for provider options"
   }
 });
 
+test("stock browser disables settings while a launch is pending", async ({ page }) => {
+  const f = await fixture();
+  const launchGate = deferred();
+  try {
+    const serverId = f.daemon.daemon.getServerId();
+    const endpoint = `127.0.0.1:${f.daemon.port}`;
+    const taskUrl = `http://${endpoint}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`;
+    let launches = 0;
+    await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (message?.type === "plugin.rpc.invoke.request" && message.method === launchRpc.name) {
+            launches++;
+            // Hold the request: a delayed response can interrupt a chunked server message.
+            void launchGate.promise.then(() => server.send(data));
+            return;
+          }
+        }
+        server.send(data);
+      });
+      server.onMessage((data) => route.send(data));
+    });
+    await configureBrowserHost(page, serverId, endpoint);
+    await openPluginScreen(page, taskUrl, "multi-project-screen");
+    const settings = page.getByTestId("multi-project-settings");
+    await page.getByTestId("multi-project-prompt").fill("Stay on the task screen");
+    await page.getByTestId(`multi-project-target-${f.request.projects[0]!.projectId}`).click();
+    await page.getByRole("combobox", { name: "Provider", exact: true }).selectOption("codex");
+    await expect(settings).toBeEnabled();
+    await page.getByTestId("multi-project-launch").click();
+    await expect.poll(() => launches).toBe(1);
+    await expect(settings).toBeDisabled();
+    await settings.click({ force: true });
+    await expect(page).toHaveURL(taskUrl);
+    launchGate.resolve();
+    await expect(page.getByTestId("multi-project-screen")).toHaveCount(0);
+    expect(page.url()).not.toContain("/settings/");
+  } finally {
+    launchGate.resolve();
+    await f.close();
+  }
+});
+
 test("stock browser starts the coordinator in the configured project", async ({ page }) => {
   const f = await fixture();
   try {
@@ -1170,6 +1215,15 @@ for (const compact of [false, true]) {
         path: `artifacts/${compact ? "compact" : "desktop"}-form.png`,
         fullPage: true,
       });
+      // The settings button opens Agent defaults; going back keeps the unfinished task.
+      await page.getByTestId("multi-project-settings").click();
+      await expect(page.getByTestId("multi-project-agent-defaults")).toBeVisible();
+      await expect(page).toHaveURL(/\/plugins\/paseo-multi-project\/agent-defaults$/);
+      await page.goBack();
+      await expect(prompt).toBeVisible();
+      await expect(prompt).toHaveValue("Coordinate the test repositories");
+      await expect(selectionCount).toContainText("2 selected");
+      await expect(launch).toBeEnabled();
       await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
       await page.getByTestId("multi-project-launch").click();
       await expect(page.getByTestId("multi-project-error")).toContainText("Enable Paseo tools");
