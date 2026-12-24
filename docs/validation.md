@@ -1,5 +1,13 @@
 # Validation
 
+## Release 0.3.0 preflight — 2026-12-24
+
+On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. `npm audit --omit=dev` reported no vulnerabilities. All 40 unit tests and 29 compatibility tests passed against stock Paseo 0.22.4, and all 12 browser tests passed (1.0 minute) with Chrome Headless Shell 161.0.8219.4.
+
+This release combines the coordinator project setting, the coordinator workspace title and the project list reload described below. The first two passed on Paseo 0.15.0 before the reload was added. This run did not repeat 0.15.0 or the versions between it and 0.22.4. Tests used isolated daemons and deterministic providers. The opt-in provider smoke and native device tests did not run.
+
+The package dry run included 37 files covering the manifest, both entry points, 27 runtime modules, the overview and both declared assets. The stock daemon loaded the packed source without development dependencies. The task form is unchanged unless a coordinator project is set, so the listing screenshot remains current. The Paseo minimum remains `>=0.15.0`. Provider data delivery and attachment retention are unchanged.
+
 ## Coordinator project list reload — 2026-12-24
 
 On Linux x64 with Node 24.24.0 (CI pins 22.24.0), typecheck, lint, the format check, 40 unit tests, 29 compatibility tests and 12 browser tests passed against stock Paseo 0.22.4. Two new browser tests register a project and set it as the coordinator project while the task form or Agent defaults is open. Both failed without the reload. They also check that a project that is still missing after the reload is reported. Other Paseo versions, the provider smoke and native devices were not tested.
