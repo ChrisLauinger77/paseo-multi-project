@@ -1170,6 +1170,15 @@ for (const compact of [false, true]) {
         path: `artifacts/${compact ? "compact" : "desktop"}-form.png`,
         fullPage: true,
       });
+      // The settings button opens Agent defaults; going back keeps the unfinished task.
+      await page.getByTestId("multi-project-settings").click();
+      await expect(page.getByTestId("multi-project-agent-defaults")).toBeVisible();
+      await expect(page).toHaveURL(/\/plugins\/paseo-multi-project\/agent-defaults$/);
+      await page.goBack();
+      await expect(prompt).toBeVisible();
+      await expect(prompt).toHaveValue("Coordinate the test repositories");
+      await expect(selectionCount).toContainText("2 selected");
+      await expect(launch).toBeEnabled();
       await f.driver.patchDaemonConfig({ mcp: { injectIntoAgents: false } });
       await page.getByTestId("multi-project-launch").click();
       await expect(page.getByTestId("multi-project-error")).toContainText("Enable Paseo tools");
