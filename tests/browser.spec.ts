@@ -8,11 +8,13 @@ import {
   featuresRpc,
   launchRpc,
   launchSchema,
+  projectSchema,
   type TaskLaunch,
 } from "../shared/contracts";
 import { agentDefaults, type ProviderDefaults } from "../shared/agent-defaults";
 import { projectName, sortProjects } from "../shared/projects";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 function configureBrowserHost(page: Page, serverId: string, endpoint: string) {
@@ -681,6 +683,53 @@ test("stock browser starts the coordinator in the configured project", async ({ 
     await f.close();
   }
 });
+
+for (const screen of ["multi-project-screen", "multi-project-agent-defaults"] as const) {
+  test(`stock browser accepts a coordinator project registered while ${screen} is open`, async ({
+    page,
+  }) => {
+    const f = await fixture();
+    const directory = await mkdtemp(path.join(tmpdir(), "multi-project-coordinator-"));
+    try {
+      const serverId = f.daemon.daemon.getServerId();
+      const endpoint = `127.0.0.1:${f.daemon.port}`;
+      const origin = `http://${endpoint}`;
+      const isForm = screen === "multi-project-screen";
+      await configureBrowserHost(page, serverId, endpoint);
+      await openPluginScreen(
+        page,
+        isForm
+          ? `${origin}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`
+          : `${origin}/settings/hosts/${serverId}/plugins/paseo-multi-project/agent-defaults`,
+        screen,
+      );
+      const coordinator = page.getByRole("combobox", { name: "Coordinator project", exact: true });
+      if (!isForm) await expect(coordinator).toBeEnabled();
+
+      await f.driver.addProject(directory);
+      const known = new Set(f.projects.map((project) => project.projectId));
+      const added = (await f.paseo.projects.list()).projects.find(
+        (project) => !known.has(project.projectId),
+      )!;
+      await updateSavedDefaults(f, { coordinatorProject: projectSchema.parse(added) });
+      if (isForm)
+        await expect(page.getByTestId("multi-project-coordinator")).toContainText(
+          `The coordinator starts in ${projectName(added)}.`,
+        );
+      else await expect(coordinator).toHaveValue(added.projectId);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+
+      // A project that is really gone is still reported after the reload.
+      await updateSavedDefaults(f, {
+        coordinatorProject: { ...projectSchema.parse(added), projectId: "missing" },
+      });
+      await expect(page.getByRole("alert")).toContainText("is no longer registered");
+    } finally {
+      await f.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
 
 test("stock browser keeps a launch retry unchanged when the coordinator setting loads late", async ({
   page,

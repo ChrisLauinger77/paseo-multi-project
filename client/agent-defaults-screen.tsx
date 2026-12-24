@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { settingsRpc } from "@getpaseo/plugin";
 import { type PluginSurfaceProps, usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
@@ -59,6 +59,14 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
     queryFn: async () => sortProjects((await paseo.projects.list()).projects),
     retry: false,
   });
+  const coordinator = settings.status === "ready" ? settings.values.coordinatorProject : undefined;
+  const coordinatorIssue =
+    coordinator && projects.data ? coordinatorProjectError(coordinator, projects.data) : null;
+  const refetchProjects = projects.refetch;
+  useEffect(() => {
+    // The setting updates live, but the project list may predate the configured project.
+    if (coordinatorIssue) void refetchProjects();
+  }, [coordinator, coordinatorIssue, refetchProjects]);
   const project = projects.data?.find((project) => project.projectId === projectId);
   const projectMissing = Boolean(projectId && projects.isSuccess && !project);
   const cwd = projectId ? (project?.projectRootPath ?? null) : undefined;
@@ -160,9 +168,6 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
       </>
     ) : null;
 
-  const coordinator = settings.values.coordinatorProject;
-  const coordinatorIssue =
-    coordinator && projects.data ? coordinatorProjectError(coordinator, projects.data) : null;
   const coordinatorOptions = [
     { value: "", label: "First selected project" },
     ...(coordinatorIssue
