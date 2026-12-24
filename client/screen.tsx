@@ -236,11 +236,13 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
           <Text style={styles.link}>Refresh</Text>
         </Pressable>
         <Pressable
+          // A finished launch opens the coordinator, which would interrupt settings edits.
+          disabled={state.pending}
           onPress={openSettings}
           accessibilityRole="button"
           accessibilityLabel="Settings"
           hitSlop={6}
-          style={styles.settings}
+          style={[styles.settings, state.pending && styles.disabled]}
           testID="multi-project-settings"
         >
           <Icon name="Settings" size={18} color={theme.colors.foregroundMuted} />

@@ -2,7 +2,7 @@
 
 ## Settings button on the task screen — 2026-12-24
 
-On Linux x64, typecheck, lint and all 12 browser tests (1.1 minutes) passed against stock Paseo 0.22.4. The desktop and compact form tests open Agent defaults with the new button, go back and check that the task text and selected projects are kept. The button uses `openSettings`, which the published 0.15.0 plugin types already declare; the change was not run on 0.15.0. Unit and compatibility tests, the provider smoke and native devices were not run.
+On Linux x64, typecheck, lint, the format check, all 71 unit and compatibility tests and all 13 browser tests passed against stock Paseo 0.22.4. The desktop and compact form tests open Agent defaults with the new button, go back and check that the task text and selected projects are kept. Another test holds a launch and checks that the button is disabled until it finishes; it failed before the fix. The button uses `openSettings`, which the published 0.15.0 plugin types already declare; the change was not run on 0.15.0. The provider smoke and native devices were not tested.
 
 ## Release 0.3.1 preflight — 2026-12-24
 
