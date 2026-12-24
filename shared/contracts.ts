@@ -76,6 +76,8 @@ export const launchSchema = z
       .refine((value) => Boolean(value.trim()), "Enter a task"),
     projects: z.array(projectSchema).min(1).max(100),
     isolation: isolationSchema,
+    // Home of the coordinator workspace, not a worker target. Omitted: first selected project.
+    coordinatorProject: projectSchema.optional(),
     config: agentConfigSchema,
     attachments: z.array(attachmentSchema).max(MAX_ATTACHMENTS).optional(),
   })

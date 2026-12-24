@@ -24,14 +24,20 @@ import { sortProjects } from "../shared/projects";
 import { archiveEmptyWorkspaces } from "../server/workspace-cleanup";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 
+function readyForm(request: TaskLaunch, task: string) {
+  const form = createTaskForm();
+  form.setTask(task);
+  for (const project of request.projects) form.toggleProject(project);
+  form.setConfig(request.config);
+  form.setSavedCoordinatorProject(null);
+  return form;
+}
+
 test("cleans a definite startup failure and retries unchanged input with a fresh identity", async () => {
   const f = await fixture();
   try {
     f.sessionFailures.remaining = 1;
-    const form = createTaskForm();
-    form.setTask("FAIL_COORDINATOR_START");
-    for (const project of f.request.projects) form.toggleProject(project);
-    form.setConfig(f.request.config);
+    const form = readyForm(f.request, "FAIL_COORDINATOR_START");
     const requests: TaskLaunch[] = [];
     const replies: TaskLaunchResult[] = [];
     const client = {
@@ -341,6 +347,144 @@ async function deadline<T>(promise: Promise<T>, label: string): Promise<T> {
     clearTimeout(timer);
   }
 }
+
+test("starts the coordinator in a non-Git project that is not a worker target", async () => {
+  // This provider offers options per directory, which shows where the server checks them.
+  const f = await fixture(false, undefined, { projectOptions: true });
+  try {
+    const notes = f.projects.find((p) => p.projectKind !== "git")!;
+    const input: TaskLaunch = {
+      ...f.request,
+      isolation: "worktree",
+      coordinatorProject: notes,
+    };
+    const coordinator = await f.launch(input);
+    expect(await f.launch(input)).toEqual(coordinator);
+    const agent = (await f.paseo.agents.ref(coordinator.agentId).refresh())!.agent;
+    expect(agent.cwd).toBe(notes.projectRootPath);
+    expect(JSON.parse(agent.labels[INPUT_LABEL]!)).toEqual(input);
+    const workspace = (await f.paseo.workspaces.ref(coordinator.workspaceId).refresh())!;
+    expect(workspace.projectId).toBe(notes.projectId);
+    expect(workspace.project?.checkout.isPaseoOwnedWorktree).toBe(false);
+    const prompt = JSON.stringify(await deadline(f.firstPrompt.promise, "coordinator prompt"));
+    for (const project of f.request.projects) expect(prompt).toContain(project.projectRootPath);
+    expect(prompt).not.toContain(notes.projectRootPath);
+    expect(prompt).not.toContain(notes.projectId);
+
+    // The coordinator can dispatch from there: a Git target still gets its worktree.
+    const target = f.request.projects[0]!;
+    const tools = await f.tools(coordinator.agentId);
+    const created = await tools.invoke("create_workspace", {
+      projectId: target.projectId,
+      path: target.projectRootPath,
+      isolation: "worktree",
+    });
+    expect(created.isError).not.toBe(true);
+
+    const cleanup = archiveRpc.output.parse(
+      await f.rpc("tasks.archive", {
+        agentId: coordinator.agentId,
+        archiveWorkers: true,
+        archiveEmptyWorkspaces: true,
+      }),
+    );
+    expect(cleanup.workspaceCleanupErrors || []).toEqual([]);
+    await access(notes.projectRootPath);
+    expect((await f.paseo.projects.list()).projects).toHaveLength(f.projects.length);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("checks provider options in the coordinator project instead of the first target", async () => {
+  const f = await fixture(false, undefined, { projectOptions: true });
+  try {
+    const alpha = f.projects.find((p) => path.basename(p.projectRootPath) === "alpha")!;
+    const beta = f.projects.find((p) => path.basename(p.projectRootPath) === "beta")!;
+    // Only alpha offers this option.
+    const config = { ...f.request.config, featureValues: { project_feature: true } };
+    await expect(
+      f.launch({ ...f.request, config, projects: [alpha], coordinatorProject: beta }),
+    ).rejects.toThrow();
+    expect(f.rejectedOptions).toContain("project_feature");
+    expect((await f.paseo.agents.list()).entries).toEqual([]);
+    const coordinator = await f.launch({
+      ...f.request,
+      config,
+      projects: [beta],
+      coordinatorProject: alpha,
+    });
+    const agent = (await f.paseo.agents.ref(coordinator.agentId).refresh())!.agent;
+    expect(agent.cwd).toBe(alpha.projectRootPath);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("starts the coordinator in the first selected project when no project is configured", async () => {
+  const f = await fixture();
+  try {
+    const projects = [...f.request.projects].reverse();
+    const coordinator = await f.launch({ ...f.request, projects });
+    const agent = (await f.paseo.agents.ref(coordinator.agentId).refresh())!.agent;
+    expect(agent.cwd).toBe(projects[0]!.projectRootPath);
+    expect(JSON.parse(agent.labels[INPUT_LABEL]!)).not.toHaveProperty("coordinatorProject");
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("refuses a removed or changed coordinator project without creating anything", async () => {
+  const f = await fixture();
+  try {
+    const notes = f.projects.find((p) => p.projectKind !== "git")!;
+    await expect(
+      f.launch({
+        ...f.request,
+        coordinatorProject: { ...notes, projectRootPath: "/changed" },
+      }),
+    ).rejects.toThrow(/Coordinator project .* changed/);
+    await f.driver.removeProject(notes.projectId);
+    await expect(f.launch({ ...f.request, coordinatorProject: notes })).rejects.toThrow(
+      /Coordinator project .* is no longer registered/,
+    );
+    expect((await f.paseo.agents.list()).entries).toEqual([]);
+    expect((await f.paseo.workspaces.list()).entries).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("creates one coordinator when the setting loads between a lost response and its retry", async () => {
+  const f = await fixture();
+  try {
+    const notes = f.projects.find((p) => p.projectKind !== "git")!;
+    const form = readyForm(f.request, "Retry with a late setting");
+    const created: string[] = [];
+    const client = {
+      prepare: async () => prepareRpc.output.parse(await f.rpc(prepareRpc.name, {})),
+      launch: async (input: TaskLaunch) => {
+        const result = await f.launch(input);
+        created.push(result.agentId);
+        if (created.length === 1) throw new Error("Response lost");
+        return result;
+      },
+    };
+    expect(await form.submit(client)).toBeNull();
+    form.setSavedCoordinatorProject(notes);
+    const retried = await form.submit(client);
+    expect(retried!.agentId).toBe(created[0]);
+    const agents = (await f.paseo.agents.list()).entries;
+    expect(agents.map(({ agent }) => agent.cwd)).toEqual([f.request.projects[0]!.projectRootPath]);
+    const next = await form.submit(client);
+    expect(next!.agentId).not.toBe(created[0]);
+    expect((await f.paseo.agents.ref(next!.agentId).refresh())!.agent.cwd).toBe(
+      notes.projectRootPath,
+    );
+  } finally {
+    await f.close();
+  }
+}, 60000);
 
 test("names the coordinator and its workspace after the first line of the task", async () => {
   const f = await fixture();

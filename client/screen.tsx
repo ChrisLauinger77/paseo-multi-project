@@ -13,6 +13,7 @@ import {
   useAgentFeatures,
 } from "./agent-config";
 import { createTaskForm } from "./form";
+import { coordinatorProjectError, projectName } from "../shared/projects";
 import { ArchiveTask } from "./archive-task";
 import { ProjectPicker } from "./project-picker";
 import { TaskAttachments } from "./attachments";
@@ -27,6 +28,11 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   useEffect(() => {
     if (defaultIsolation) form.setDefaultIsolation(defaultIsolation);
   }, [form, defaultIsolation]);
+  const savedCoordinator =
+    defaults.status === "ready" ? (defaults.values.coordinatorProject ?? null) : undefined;
+  useEffect(() => {
+    form.setSavedCoordinatorProject(savedCoordinator);
+  }, [form, savedCoordinator]);
   const readCatalog = useRpc(catalogRpc),
     readTasks = useRpc(tasksRpc),
     launch = useRpc(launchRpc),
@@ -52,7 +58,15 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const catalogIssue = catalog.isSuccess
     ? catalogOptionError(state.config, selectedProvider)
     : null;
-  const cwd = state.projects[0]?.projectRootPath ?? null;
+  const coordinator = state.coordinatorProject;
+  const coordinatorIssue =
+    coordinator && catalog.isSuccess ? coordinatorProjectError(coordinator, projects) : null;
+  const coordinatorUnknown = coordinator === undefined;
+  // Check options where the coordinator will run, as the server does at launch.
+  const cwd =
+    coordinatorUnknown || coordinatorIssue
+      ? null
+      : ((coordinator ?? state.projects[0])?.projectRootPath ?? null);
   const featureConfig = catalog.isSuccess && !catalogIssue ? state.config : null;
   const features = useAgentFeatures(featureConfig, cwd, form.setConfig);
   const unavailable = features.unavailable;
@@ -123,6 +137,8 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
     !state.attachmentError &&
     Boolean(state.task.trim() && state.projects.length && state.config) &&
     !missing &&
+    !coordinatorUnknown &&
+    !coordinatorIssue &&
     !catalogIssue &&
     !unavailable &&
     features.isSuccess &&
@@ -284,6 +300,53 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
           <Pressable accessibilityRole="button" onPress={() => void defaults.reload()}>
             <Text style={styles.link}>Retry loading agent defaults</Text>
           </Pressable>
+          {coordinatorUnknown ? (
+            <>
+              <Text style={styles.muted}>
+                The coordinator project setting is unknown, so this task cannot start yet.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => form.setSavedCoordinatorProject(null)}
+              >
+                <Text style={styles.link}>Start the coordinator in the first selected project</Text>
+              </Pressable>
+            </>
+          ) : null}
+        </View>
+      ) : null}
+      {coordinator || state.coordinatorSettingChanged ? (
+        <View style={styles.group} testID="multi-project-coordinator">
+          {coordinatorIssue ? (
+            <Text style={styles.error} accessibilityRole="alert">
+              {coordinatorIssue}
+            </Text>
+          ) : (
+            <Text style={styles.muted}>
+              The coordinator starts in{" "}
+              {coordinator
+                ? projectName(
+                    projects.find((p) => p.projectId === coordinator.projectId) ?? coordinator,
+                  )
+                : "the first selected project"}
+              .
+            </Text>
+          )}
+          {state.coordinatorSettingChanged ? (
+            <>
+              <Text style={styles.muted}>
+                The coordinator project setting changed after the last attempt. Check Recent tasks
+                before using it: the attempt may have started a coordinator.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={state.pending}
+                onPress={form.adoptCoordinatorSetting}
+              >
+                <Text style={styles.link}>Use the current setting</Text>
+              </Pressable>
+            </>
+          ) : null}
         </View>
       ) : null}
       {catalogIssue || unavailable || features.error ? (

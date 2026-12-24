@@ -5,6 +5,8 @@ import {
   TASK_LABEL,
   INPUT_LABEL,
   MAX_ATTACHMENT_BYTES,
+  featuresRpc,
+  launchRpc,
   launchSchema,
   type TaskLaunch,
 } from "../shared/contracts";
@@ -37,6 +39,27 @@ function configureBrowserHost(page: Page, serverId: string, endpoint: string) {
     },
     { serverId, endpoint },
   );
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+type Defaults = ReturnType<typeof agentDefaults.schema.parse>;
+
+async function readSavedDefaults(f: Fixture) {
+  const { read } = settingsRpc(agentDefaults.id);
+  const result = read.output.parse(await f.rpc(read.name, {}));
+  if (result.status !== "ready") throw new Error(result.error);
+  const values = agentDefaults.schema.parse(result.values);
+  return { revision: result.revision, values };
+}
+
+async function updateSavedDefaults(f: Fixture, patch: Partial<Defaults>) {
+  const { write } = settingsRpc(agentDefaults.id);
+  const { revision, values } = await readSavedDefaults(f);
+  const result = write.output.parse(
+    await f.rpc(write.name, { revision, values: { ...values, ...patch } }),
+  );
+  if (result.status !== "saved") throw new Error(result.error);
+  return result.revision;
 }
 
 async function openPluginScreen(
@@ -72,19 +95,11 @@ for (const compact of [false, true]) {
         origin + "/settings/hosts/" + serverId + "/plugins/paseo-multi-project/agent-defaults";
       const taskUrl = origin + "/h/" + serverId + "/plugin/paseo-multi-project/surface/tasks";
       const settings = settingsRpc(agentDefaults.id);
-      async function readDefaults() {
-        const result = settings.read.output.parse(await f.rpc(settings.read.name, {}));
-        if (result.status !== "ready") throw new Error(result.error);
-        return { revision: result.revision, ...agentDefaults.schema.parse(result.values) };
-      }
-      async function writeDefaults(providers: ProviderDefaults) {
-        const { revision, isolation } = await readDefaults();
-        const result = settings.write.output.parse(
-          await f.rpc(settings.write.name, { revision, values: { providers, isolation } }),
-        );
-        if (result.status !== "saved") throw new Error(result.error);
-        return result.revision;
-      }
+      const readDefaults = async () => {
+        const { revision, values } = await readSavedDefaults(f);
+        return { revision, ...values };
+      };
+      const writeDefaults = (providers: ProviderDefaults) => updateSavedDefaults(f, { providers });
       const launchRequests: TaskLaunch[] = [];
       const settingsReads = new Set<string>();
       let browserRevision: string | undefined;
@@ -522,6 +537,246 @@ test("stock browser uses project context and chosen values for provider options"
         },
       },
     });
+  } finally {
+    await f.close();
+  }
+});
+
+test("stock browser starts the coordinator in the configured project", async ({ page }) => {
+  const f = await fixture();
+  try {
+    const serverId = f.daemon.daemon.getServerId();
+    const endpoint = `127.0.0.1:${f.daemon.port}`;
+    const origin = `http://${endpoint}`;
+    const settingsUrl = `${origin}/settings/hosts/${serverId}/plugins/paseo-multi-project/agent-defaults`;
+    const taskUrl = `${origin}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`;
+    const readValues = async () => (await readSavedDefaults(f)).values;
+    const notes = f.projects.find((project) => project.projectKind !== "git")!;
+    const [first] = f.request.projects;
+    const featureDirectories: (string | undefined)[] = [];
+    const launchRequests: TaskLaunch[] = [];
+    await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (message?.type === "plugin.rpc.invoke.request") {
+            if (message.method === featuresRpc.name)
+              featureDirectories.push(featuresRpc.input.parse(message.input).cwd);
+            if (message.method === launchRpc.name)
+              launchRequests.push(launchSchema.parse(message.input));
+          }
+        }
+        server.send(data);
+      });
+      server.onMessage((data) => route.send(data));
+    });
+    await configureBrowserHost(page, serverId, endpoint);
+    await openPluginScreen(page, settingsUrl, "multi-project-agent-defaults");
+    const coordinator = page.getByRole("combobox", { name: "Coordinator project", exact: true });
+    const provider = page.getByRole("combobox", { name: "Provider", exact: true });
+    const isolation = page.getByRole("combobox", { name: "Default isolation", exact: true });
+    await expect(coordinator).toHaveValue("");
+    await expect(coordinator.locator("option").first()).toHaveText("First selected project");
+    await coordinator.selectOption(notes.projectId);
+    await expect
+      .poll(async () => (await readValues()).coordinatorProject?.projectId)
+      .toBe(notes.projectId);
+    await isolation.selectOption("worktree");
+    await expect.poll(async () => (await readValues()).isolation).toBe("worktree");
+
+    // Saving and removing provider defaults keeps the setting.
+    await provider.selectOption("codex");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const remove = page.getByRole("button", { name: "Remove saved default" });
+    await expect(remove).toBeVisible();
+    expect(await readValues()).toMatchObject({
+      providers: { codex: {} },
+      coordinatorProject: { projectId: notes.projectId },
+    });
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    const saved = await readValues();
+    expect(saved).toEqual({
+      providers: {},
+      isolation: "worktree",
+      coordinatorProject: expect.objectContaining({
+        projectId: notes.projectId,
+        projectRootPath: notes.projectRootPath,
+        projectKind: notes.projectKind,
+      }),
+    });
+    await mkdir("artifacts", { recursive: true });
+    await page.screenshot({ path: "artifacts/coordinator-setting.png", fullPage: true });
+
+    await page.goto(taskUrl);
+    const status = page.getByTestId("multi-project-coordinator");
+    await expect(status).toContainText(`The coordinator starts in ${projectName(notes)}.`);
+    await page.getByTestId("multi-project-prompt").fill("Start from a neutral project");
+    await provider.selectOption("codex");
+    await page.getByTestId(`multi-project-target-${first!.projectId}`).click();
+    const taskIsolation = page.getByRole("combobox", { name: "Isolation", exact: true });
+    await expect(taskIsolation).toBeEnabled();
+    await expect(taskIsolation).toHaveValue("worktree");
+    await expect(page.getByTestId(`multi-project-target-${notes.projectId}`)).not.toBeChecked();
+    const launch = page.getByTestId("multi-project-launch");
+    await expect(launch).toBeEnabled();
+    expect(featureDirectories.at(-1)).toBe(notes.projectRootPath);
+    expect(featureDirectories).not.toContain(first!.projectRootPath);
+    await page.screenshot({ path: "artifacts/coordinator-form.png", fullPage: true });
+    await launch.click();
+    await expect(page).not.toHaveURL(taskUrl);
+    expect(launchRequests).toHaveLength(1);
+    expect(launchRequests[0]).toMatchObject({
+      isolation: "worktree",
+      projects: [{ projectId: first!.projectId }],
+      coordinatorProject: saved.coordinatorProject,
+    });
+    const agents = (await f.paseo.agents.list()).entries;
+    expect(agents.map(({ agent }) => agent.cwd)).toEqual([notes.projectRootPath]);
+
+    // A removed project blocks the launch until another setting is chosen.
+    await f.driver.removeProject(notes.projectId);
+    await page.goto(taskUrl);
+    await page.getByTestId("multi-project-prompt").fill("Do not fall back");
+    await provider.selectOption("codex");
+    await page.getByTestId(`multi-project-target-${first!.projectId}`).click();
+    await expect(status.getByRole("alert")).toContainText("is no longer registered");
+    await expect(launch).toBeDisabled();
+    await page.goto(settingsUrl);
+    await expect(page.getByRole("alert")).toContainText("is no longer registered");
+    await expect(coordinator.locator("option:checked")).toHaveText(
+      `${projectName(notes)} (unavailable)`,
+    );
+    await coordinator.selectOption("");
+    await expect
+      .poll(async () => await readValues())
+      .toEqual({
+        providers: {},
+        isolation: "worktree",
+      });
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await page.goto(taskUrl);
+    await page.getByTestId("multi-project-prompt").fill("Use the first selected project again");
+    await provider.selectOption("codex");
+    await page.getByTestId(`multi-project-target-${first!.projectId}`).click();
+    await expect(status).toHaveCount(0);
+    await expect(launch).toBeEnabled();
+    expect(featureDirectories.at(-1)).toBe(first!.projectRootPath);
+
+    // A changed project keeps its ID, and selecting it again replaces the outdated entry.
+    await updateSavedDefaults(f, {
+      coordinatorProject: { ...first!, projectRootPath: "/moved" },
+    });
+    await expect(status.getByRole("alert")).toContainText("changed");
+    await expect(launch).toBeDisabled();
+    await page.goto(settingsUrl);
+    await expect(page.getByRole("alert")).toContainText("changed");
+    await coordinator.selectOption(first!.projectId);
+    await expect
+      .poll(async () => (await readValues()).coordinatorProject?.projectRootPath)
+      .toBe(first!.projectRootPath);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("stock browser keeps a launch retry unchanged when the coordinator setting loads late", async ({
+  page,
+}) => {
+  const f = await fixture();
+  try {
+    const serverId = f.daemon.daemon.getServerId();
+    const endpoint = `127.0.0.1:${f.daemon.port}`;
+    const settings = settingsRpc(agentDefaults.id);
+    const notes = f.projects.find((project) => project.projectKind !== "git")!;
+    const [first] = f.request.projects;
+    await updateSavedDefaults(f, { coordinatorProject: notes });
+    let failReads = false;
+    const failed = new Map<string, string>();
+    const launchRequests: TaskLaunch[] = [];
+    await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (message?.type === "plugin.rpc.invoke.request") {
+            if (message.method === settings.read.name && failReads)
+              failed.set(message.requestId, "Settings read failed");
+            if (message.method === launchRpc.name) {
+              launchRequests.push(launchSchema.parse(message.input));
+              if (launchRequests.length === 1)
+                failed.set(message.requestId, "Coordinator response lost");
+            }
+          }
+        }
+        server.send(data);
+      });
+      server.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const envelope = JSON.parse(data.toString());
+          const message = findRpc(envelope);
+          if (message?.type === "plugin.rpc.invoke.response") {
+            const { requestId } = message.payload;
+            const error = failed.get(requestId);
+            if (error) {
+              failed.delete(requestId);
+              Object.assign(message, { type: "rpc_error", payload: { requestId, error } });
+              route.send(JSON.stringify(envelope));
+              return;
+            }
+          }
+        }
+        route.send(data);
+      });
+    });
+    await configureBrowserHost(page, serverId, endpoint);
+    await openPluginScreen(
+      page,
+      `http://${endpoint}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`,
+      "multi-project-screen",
+    );
+    const launch = page.getByTestId("multi-project-launch");
+    const status = page.getByTestId("multi-project-coordinator");
+    async function fillForm() {
+      await page.getByTestId("multi-project-prompt").fill("Retry with a late setting");
+      await page.getByTestId(`multi-project-target-${first!.projectId}`).click();
+      await page.getByRole("combobox", { name: "Provider", exact: true }).selectOption("codex");
+    }
+    const unreadable = page.getByText("Could not load saved agent defaults");
+    await fillForm();
+    await expect(status).toContainText(projectName(notes));
+    await expect(launch).toBeEnabled();
+    // A later read failure must not leave the previously loaded project launchable.
+    failReads = true;
+    await updateSavedDefaults(f, { isolation: "worktree" });
+    await expect(unreadable).toBeVisible();
+    await expect(launch).toBeDisabled();
+    await expect(status).toHaveCount(0);
+
+    await page.reload();
+    await fillForm();
+    await expect(unreadable).toBeVisible();
+    // The unknown setting blocks the launch until the user decides or it loads.
+    await expect(launch).toBeDisabled();
+    await page
+      .getByRole("button", { name: "Start the coordinator in the first selected project" })
+      .click();
+    await expect(launch).toBeEnabled();
+    await launch.click();
+    await expect(page.getByTestId("multi-project-error")).toHaveText("Coordinator response lost");
+    failReads = false;
+    await page.getByRole("button", { name: "Retry loading agent defaults" }).click();
+    await expect(status).toContainText("The coordinator starts in the first selected project.");
+    await expect(status.getByRole("button", { name: "Use the current setting" })).toBeVisible();
+    await launch.click();
+    await expect.poll(() => launchRequests.length).toBe(2);
+    expect(launchRequests[1]).toEqual(launchRequests[0]);
+    expect(launchRequests[1]).not.toHaveProperty("coordinatorProject");
+    await expect(page.getByTestId("multi-project-screen")).toHaveCount(0);
+    const agents = (await f.paseo.agents.list()).entries;
+    expect(agents.map(({ agent }) => agent.cwd)).toEqual([first!.projectRootPath]);
   } finally {
     await f.close();
   }

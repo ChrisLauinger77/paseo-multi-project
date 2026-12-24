@@ -13,10 +13,17 @@ export interface TaskFormState {
   attachmentError: string | null;
   projects: TaskProject[];
   isolation: Isolation;
+  /** Where the coordinator starts. Null is the first selected project, undefined is not known yet. */
+  coordinatorProject: TaskProject | null | undefined;
+  /** The saved setting differs from the one an outstanding launch attempt uses. */
+  coordinatorSettingChanged: boolean;
   config: TaskAgentConfig | null;
   pending: boolean;
   error: string | null;
   result: { agentId: string; workspaceId: string } | null;
+}
+function sameProject(left: TaskProject | null | undefined, right: TaskProject | null | undefined) {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 export function createTaskForm() {
   let state: TaskFormState = {
@@ -26,6 +33,8 @@ export function createTaskForm() {
     attachmentError: null,
     projects: [],
     isolation: "local",
+    coordinatorProject: undefined,
+    coordinatorSettingChanged: false,
     config: null,
     pending: false,
     error: null,
@@ -33,12 +42,38 @@ export function createTaskForm() {
   };
   const listeners = new Set<() => void>();
   let preferredIsolation: Isolation | null = null;
+  let savedCoordinator: TaskProject | null | undefined;
   let attempt: { fingerprint: string; request: TaskLaunch } | undefined;
+  function launchInput(config: TaskAgentConfig, coordinatorProject?: TaskProject | null) {
+    return {
+      task: state.task,
+      attachments: state.attachments,
+      projects: state.projects,
+      isolation: state.isolation,
+      ...(coordinatorProject && { coordinatorProject }),
+      config,
+    };
+  }
+  function resolveCoordinator() {
+    // The request in progress is already built, so keep showing its coordinator project.
+    if (state.pending) return;
+    // An unchanged retry keeps the coordinator project of its first attempt. Anything else
+    // follows the saved setting, which can load or change while the form is open.
+    const attempted = attempt?.request.coordinatorProject ?? null;
+    const retrying =
+      attempt &&
+      state.config &&
+      JSON.stringify(launchInput(state.config, attempted)) === attempt.fingerprint;
+    state.coordinatorProject = retrying ? attempted : savedCoordinator;
+    state.coordinatorSettingChanged =
+      savedCoordinator !== undefined && !sameProject(state.coordinatorProject, savedCoordinator);
+  }
   function publish(patch: Partial<TaskFormState>) {
     state = { ...state, ...patch };
     state.isolation = state.projects.every((p) => p.projectKind === "git")
       ? (preferredIsolation ?? "local")
       : "local";
+    resolveCoordinator();
     for (const listener of listeners) listener();
   }
   function edit(patch: Partial<TaskFormState>) {
@@ -74,6 +109,18 @@ export function createTaskForm() {
       preferredIsolation = isolation;
       publish({});
     },
+    /** Undefined means the setting cannot be read, which blocks new launches. */
+    setSavedCoordinatorProject(project: TaskProject | null | undefined) {
+      if (sameProject(savedCoordinator, project)) return;
+      savedCoordinator = project;
+      publish({});
+    },
+    /** Gives up the outstanding attempt, so the next launch uses the current setting. */
+    adoptCoordinatorSetting() {
+      if (state.pending) return;
+      attempt = undefined;
+      edit({});
+    },
     clearProjects() {
       edit({ projects: [] });
     },
@@ -94,18 +141,13 @@ export function createTaskForm() {
         state.attachmentError ||
         !state.task.trim() ||
         !state.projects.length ||
-        !state.config
+        !state.config ||
+        state.coordinatorProject === undefined
       )
         return null;
       // A default that loads late must not change the request identity of a retry.
       preferredIsolation ??= state.isolation;
-      const input = {
-        task: state.task,
-        attachments: state.attachments,
-        projects: state.projects,
-        isolation: state.isolation,
-        config: state.config,
-      };
+      const input = launchInput(state.config, state.coordinatorProject);
       const fingerprint = JSON.stringify(input);
       publish({ pending: true, error: null });
       try {

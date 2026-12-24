@@ -5,8 +5,13 @@ import { type PluginSurfaceProps, usePaseo, useRpc, useSettings } from "@getpase
 import { Loading, SettingsAction, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
-import { providersRpc, type TaskAgentConfig } from "../shared/contracts";
-import { projectName, sortProjects } from "../shared/projects";
+import {
+  projectSchema,
+  providersRpc,
+  type TaskAgentConfig,
+  type TaskProject,
+} from "../shared/contracts";
+import { coordinatorProjectError, projectName, sortProjects } from "../shared/projects";
 import { catalogOptionError, initialAgentConfig, useAgentFeatures } from "./agent-config";
 import {
   AgentModelSelect,
@@ -17,6 +22,13 @@ import {
 import { CompactSelect } from "./compact-select";
 
 const readAgentDefaults = settingsRpc(agentDefaults.id).read;
+
+// A changed project keeps its ID, so the outdated entry needs its own value to be replaceable.
+const OUTDATED_PROJECT = "outdated";
+
+function projectOption(project: TaskProject) {
+  return { value: project.projectId, label: projectName(project) };
+}
 
 export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(agentDefaults);
@@ -45,7 +57,6 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
   const projects = useQuery({
     queryKey: ["project-contexts"],
     queryFn: async () => sortProjects((await paseo.projects.list()).projects),
-    enabled: showProjects && Boolean(config),
     retry: false,
   });
   const project = projects.data?.find((project) => project.projectId === projectId);
@@ -149,6 +160,27 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
       </>
     ) : null;
 
+  const coordinator = settings.values.coordinatorProject;
+  const coordinatorIssue =
+    coordinator && projects.data ? coordinatorProjectError(coordinator, projects.data) : null;
+  const coordinatorOptions = [
+    { value: "", label: "First selected project" },
+    ...(coordinatorIssue
+      ? [{ value: OUTDATED_PROJECT, label: `${projectName(coordinator!)} (unavailable)` }]
+      : []),
+    ...(projects.data ?? (coordinator ? [coordinator] : [])).map(projectOption),
+  ];
+  function saveCoordinator(value: string) {
+    if (settings.status !== "ready") return;
+    const { coordinatorProject: _previous, ...values } = settings.values;
+    const selected = projects.data?.find((item) => item.projectId === value);
+    if (value && !selected) return;
+    void settings.save(
+      { ...values, ...(selected && { coordinatorProject: projectSchema.parse(selected) }) },
+      settings.revision,
+    );
+  }
+
   return (
     <SettingsSection title="Agent defaults" testID="multi-project-agent-defaults">
       <View style={{ gap: 12 }}>
@@ -162,6 +194,29 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
             void settings.save({ ...settings.values, isolation }, settings.revision)
           }
         />
+        <CompactSelect
+          theme={theme}
+          label="Coordinator project"
+          value={coordinatorIssue ? OUTDATED_PROJECT : (coordinator?.projectId ?? "")}
+          options={coordinatorOptions}
+          disabled={saving || Boolean(draft) || projects.isPending}
+          onValueChange={saveCoordinator}
+        />
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+          The coordinator starts here without making it a task target. It always runs Local.
+        </Text>
+        {coordinatorIssue ? (
+          <Text accessibilityRole="alert" style={errorStyle}>
+            {coordinatorIssue}
+          </Text>
+        ) : null}
+        {projects.error ? (
+          <SettingsAction
+            label={projects.error.message}
+            actionLabel="Retry loading projects"
+            onPress={() => void projects.refetch()}
+          />
+        ) : null}
         {config ? null : saveFailure}
         {catalog.isPending ? <Loading /> : null}
         {catalog.error ? (
@@ -202,10 +257,7 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
                   options={[
                     { value: "", label: "Daemon home" },
                     ...(projectMissing ? [{ value: projectId, label: "Unavailable project" }] : []),
-                    ...(projects.data ?? []).map((item) => ({
-                      value: item.projectId,
-                      label: projectName(item),
-                    })),
+                    ...(projects.data ?? []).map(projectOption),
                   ]}
                   disabled={saving || projects.isPending}
                   onValueChange={setProjectId}
@@ -214,13 +266,6 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
                   <Text accessibilityRole="alert" style={errorStyle}>
                     The selected project is no longer registered.
                   </Text>
-                ) : null}
-                {projects.error ? (
-                  <SettingsAction
-                    label={projects.error.message}
-                    actionLabel="Retry loading projects"
-                    onPress={() => void projects.refetch()}
-                  />
                 ) : null}
               </>
             ) : (

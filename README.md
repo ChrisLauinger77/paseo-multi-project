@@ -51,13 +51,27 @@ The initial `--ref` selects the installed tag; it does not permanently pin all f
 4. Select **Start task**. The normal coordinator chat opens. The coordinator and its workspace are named after the first line of the task, up to 60 characters.
 5. Return to the plugin screen for the task list, worker status and links to their chats.
 
-To save your usual settings, open **Settings → Plugins**, open the settings for **Multi-project tasks**, and choose a provider under **Agent defaults**. Save one model and set of agent options per provider, or remove that provider's saved configuration. **Default isolation** sets whether new tasks start with Local or Worktree; it is Local until you change it, and tasks with a non-Git project always use Local. Selecting a provider in a new task copies its saved settings into the form, where you can adjust them for that task. Each Paseo host stores its own defaults and shares them with connected clients. The settings survive reloads and updates and are deleted when you remove the plugin installation.
+To save your usual settings, open **Settings → Plugins**, open the settings for **Multi-project tasks**, and choose a provider under **Agent defaults**. Save one model and set of agent options per provider, or remove that provider's saved configuration. **Default isolation** sets whether new tasks start with Local or Worktree; it is Local until you change it, and tasks with a non-Git project always use Local. **Coordinator project** sets where the coordinator starts, see [below](#coordinator-project). Selecting a provider in a new task copies its saved settings into the form, where you can adjust them for that task. Each Paseo host stores its own defaults and shares them with connected clients. The settings survive reloads and updates and are deleted when you remove the plugin installation.
 
-Use **Choose project context** in settings to edit provider options that come from a project. The task form checks these options in the first selected project. If any are unavailable there, **Remove unavailable options** drops them from that task. Changing a parent option also clears choices it hides. **Reset agent options** restores the provider's saved settings in the form.
+Use **Choose project context** in settings to edit provider options that come from a project. The task form checks these options where the coordinator starts: in the configured coordinator project, else in the first selected project. If any are unavailable there, **Remove unavailable options** drops them from that task. Changing a parent option also clears choices it hides. **Reset agent options** restores the provider's saved settings in the form.
+
+### Coordinator project
+
+The coordinator starts in the first selected project unless you choose a **Coordinator project** under **Agent defaults**. Use this to give it a neutral home, such as an empty project. It can be any registered project on the host, including a non-Git directory.
+
+- The project gets a worker only if you also select it for the task, and it does not affect whether Worktree is available.
+- The coordinator always runs Local there.
+- If the project is removed from Paseo, or its path or kind changes, the form shows an error and blocks the launch. Choose the project again, or choose **First selected project** to clear the setting.
+- The form shows the configured project above **Start task**. If the setting changes after a failed attempt, an unchanged retry keeps the project of that attempt until you select **Use the current setting**.
+- If the saved settings cannot be loaded, a new launch is blocked until they load or you select **Start the coordinator in the first selected project** for this form.
+
+### Attachments
 
 Use **Attach files** on desktop/web, or drop/paste files into the form. **Add host file** copies a file by its absolute path on the daemon host and is available on every platform. Paseo 0.15.4 exposes no native file picker to plugins, so iOS/Android use host-file import. Each task accepts up to 8 files, 5 MiB per file and 20 MiB total. Uploads and unresolved attachment errors block Start task; remove a file or dismiss an error to continue without it.
 
 The coordinator receives every attachment, with PNG/JPEG/GIF/WebP also sent as image input. Each project worker also receives a task-scoped `multi_project_task_attachments` lookup tool automatically. Its instructions include the same file names, types and absolute host paths, and tell it to read/view those files. Workers use their provider's normal file/image tools and permissions. File contents are reference data. They do not replace the fixed orchestration instructions.
+
+### Archive a task
 
 Select **Archive…** on a card under Recent tasks to archive its coordinator. Choose **Archive task and workers** to include project workers and their subagents, or **Keep workers** to detach the workers and leave them as independent agents. **Cancel** changes nothing. Archiving stops running agents and keeps their conversations in Paseo history; project files and worktrees are kept. A failure stays visible in the dialog so you can retry.
 

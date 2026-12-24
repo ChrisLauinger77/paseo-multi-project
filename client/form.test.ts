@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { TaskLaunch } from "../shared/contracts";
 import { createTaskForm } from "./form";
 const project = {
   projectId: "one",
@@ -11,6 +12,7 @@ function ready() {
   f.setTask("Update tests");
   f.toggleProject(project);
   f.setConfig({ provider: "codex", model: "test" });
+  f.setSavedCoordinatorProject(null);
   return f;
 }
 it("requires a task, selected projects and an agent configuration", async () => {
@@ -175,4 +177,140 @@ it("blocks launch while attachments upload or have an unresolved error", async (
   expect(await f.submit(client)).toBeNull();
   f.setAttachments([]);
   expect(f.getState().attachmentError).toBeNull();
+});
+
+const coordinatorHome = {
+  ...project,
+  projectId: "home",
+  projectRootPath: "/home",
+  projectKind: "non_git" as const,
+};
+function recorder(failures = 0) {
+  const requests: TaskLaunch[] = [];
+  let preparations = 0;
+  return {
+    requests,
+    client: {
+      prepare: async () => ({ id: `launch-${++preparations}` }),
+      launch: async (request: TaskLaunch) => {
+        requests.push(request);
+        if (requests.length <= failures) throw new Error("Response lost");
+        return { agentId: "coordinator", workspaceId: "workspace" };
+      },
+    },
+  };
+}
+
+it("leaves the coordinator project out of the launch when the setting is unset", async () => {
+  const f = ready();
+  const { client, requests } = recorder();
+  await f.submit(client);
+  expect(requests[0]).not.toHaveProperty("coordinatorProject");
+});
+
+it("sends the coordinator project without selecting it or limiting isolation", async () => {
+  const f = ready();
+  f.setIsolation("worktree");
+  f.setSavedCoordinatorProject(coordinatorHome);
+  expect(f.getState()).toMatchObject({
+    isolation: "worktree",
+    projects: [project],
+    coordinatorProject: coordinatorHome,
+    coordinatorSettingChanged: false,
+  });
+  const { client, requests } = recorder();
+  await f.submit(client);
+  expect(requests[0]).toMatchObject({
+    coordinatorProject: coordinatorHome,
+    projects: [project],
+    isolation: "worktree",
+  });
+});
+
+it("does not launch before the coordinator project setting is known", async () => {
+  const f = createTaskForm();
+  f.setTask("Update tests");
+  f.toggleProject(project);
+  f.setConfig({ provider: "codex", model: "test" });
+  const { client, requests } = recorder();
+  expect(await f.submit(client)).toBeNull();
+  expect(requests).toEqual([]);
+  f.setSavedCoordinatorProject(coordinatorHome);
+  await f.submit(client);
+  expect(requests[0]).toMatchObject({ coordinatorProject: coordinatorHome });
+});
+
+it.each([
+  ["set", null, coordinatorHome],
+  ["cleared", coordinatorHome, null],
+])(
+  "keeps a retry unchanged when the setting is %s after an attempt",
+  async (_name, first, next) => {
+    const f = ready();
+    f.setSavedCoordinatorProject(first);
+    const { client, requests } = recorder(2);
+    await f.submit(client);
+    f.setSavedCoordinatorProject(next);
+    expect(f.getState()).toMatchObject({
+      coordinatorProject: first,
+      coordinatorSettingChanged: true,
+    });
+    await f.submit(client);
+    expect(requests[1]).toBe(requests[0]);
+
+    // Different input is a new launch, and restoring the input is the same retry again.
+    f.setTask("Another task");
+    expect(f.getState().coordinatorProject).toEqual(next);
+    f.setTask("Update tests");
+    expect(f.getState().coordinatorProject).toEqual(first);
+
+    f.adoptCoordinatorSetting();
+    expect(f.getState()).toMatchObject({
+      coordinatorProject: next,
+      coordinatorSettingChanged: false,
+    });
+    await f.submit(client);
+    expect(requests[2]!.id).not.toBe(requests[0]!.id);
+    expect(requests[2]!.coordinatorProject).toEqual(next ?? undefined);
+  },
+);
+
+it("blocks a new launch when a loaded setting becomes unreadable, but not an unchanged retry", async () => {
+  const f = ready();
+  f.setSavedCoordinatorProject(coordinatorHome);
+  const { client, requests } = recorder(1);
+  f.setSavedCoordinatorProject(undefined);
+  expect(await f.submit(client)).toBeNull();
+  expect(requests).toEqual([]);
+  f.setSavedCoordinatorProject(coordinatorHome);
+  await f.submit(client);
+  f.setSavedCoordinatorProject(undefined);
+  f.setTask("Another task");
+  expect(f.getState().coordinatorProject).toBeUndefined();
+  f.setTask("Update tests");
+  await f.submit(client);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toBe(requests[0]);
+});
+
+it("uses the setting that loaded during a launch only for the next task", async () => {
+  const f = ready();
+  const requests: TaskLaunch[] = [];
+  const client = {
+    prepare: async () => {
+      const shown = f.getState().coordinatorProject;
+      f.setSavedCoordinatorProject(coordinatorHome);
+      // The form keeps showing where the launch in progress will start.
+      expect(f.getState().coordinatorProject).toEqual(shown);
+      return { id: `launch-${requests.length}` };
+    },
+    launch: async (request: TaskLaunch) => {
+      requests.push(request);
+      return { agentId: "coordinator", workspaceId: "workspace" };
+    },
+  };
+  await f.submit(client);
+  expect(requests[0]).not.toHaveProperty("coordinatorProject");
+  await f.submit(client);
+  expect(requests[1]).toMatchObject({ coordinatorProject: coordinatorHome });
 });
