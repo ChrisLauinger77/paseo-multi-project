@@ -1,5 +1,13 @@
 # Validation
 
+## Release 0.3.1 preflight — 2026-12-24
+
+On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. `npm audit --omit=dev` reported no vulnerabilities. All 40 unit tests and 31 compatibility tests passed against stock Paseo 0.22.4, and all 12 browser tests passed (1.0 minute) with Chrome Headless Shell 161.0.8219.4.
+
+This release fixes the launch retry after an upgrade described below. Before the version bump, the same source passed typecheck and the same tests in a separate stock Paseo 0.15.0 installation with Node 24.24.0. Versions between 0.15.0 and 0.22.4 were not rerun. Tests used isolated daemons and deterministic providers. The opt-in provider smoke and native device tests did not run.
+
+The package dry run included 37 files covering the manifest, both entry points, 27 runtime modules, the overview and both declared assets. The stock daemon loaded the packed source without development dependencies. The interface is unchanged since 0.3.0, so the listing screenshot remains current. The Paseo minimum remains `>=0.15.0`. Provider data delivery and attachment retention are unchanged.
+
 ## Launch retry after an upgrade — 2026-12-24
 
 Version 0.3.0 added a title to the coordinator workspace request. Retrying a launch whose workspace was created by 0.2.2 therefore failed with `workspace_request_key_conflict`. Launch now repeats the request without the title after that conflict.
