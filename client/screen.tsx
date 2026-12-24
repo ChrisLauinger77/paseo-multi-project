@@ -61,6 +61,11 @@ export function TaskScreen({ theme, layout, navigation }: PluginScreenProps) {
   const coordinator = state.coordinatorProject;
   const coordinatorIssue =
     coordinator && catalog.isSuccess ? coordinatorProjectError(coordinator, projects) : null;
+  const refetchCatalog = catalog.refetch;
+  useEffect(() => {
+    // The setting updates live, but the project list may predate the configured project.
+    if (coordinatorIssue) void refetchCatalog();
+  }, [coordinator, coordinatorIssue, refetchCatalog]);
   const coordinatorUnknown = coordinator === undefined;
   // Check options where the coordinator will run, as the server does at launch.
   const cwd =

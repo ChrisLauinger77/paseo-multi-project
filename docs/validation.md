@@ -1,12 +1,16 @@
 # Validation
 
+## Coordinator project list reload — 2026-12-24
+
+On Linux x64 with Node 24.24.0 (CI pins 22.24.0), typecheck, lint, the format check, 40 unit tests, 29 compatibility tests and 12 browser tests passed against stock Paseo 0.22.4. Two new browser tests register a project and set it as the coordinator project while the task form or Agent defaults is open. Both failed without the reload. They also check that a project that is still missing after the reload is reported. Other Paseo versions, the provider smoke and native devices were not tested.
+
 ## Coordinator project setting — 2026-12-24
 
 On macOS arm64 with Node 22.23.2 (CI pins 22.24.0) and npm 10.9.8, formatting, typecheck, lint and the format check passed. All 40 unit tests and 29 compatibility tests passed against stock Paseo 0.22.4, and all ten browser tests passed (56.6 seconds) with Chrome Headless Shell 161.0.8219.4. The same source passed typecheck and the same tests in a separate Paseo 0.15.0 installation. Versions between them were not rerun.
 
 The compatibility tests launch from a non-Git coordinator project with Worktree targets, check that this project is absent from the coordinator's prompt, create a target worktree through the coordinator's tools, and check provider options in the coordinator project's directory. They also cover the unset setting, a removed and a changed project, and one coordinator after a lost response when the setting loads before the retry. The browser tests save, keep, clear and replace the setting, block a launch with a removed or changed project, and retry a launch after a failed settings read. They also check that a settings read failure after a successful one blocks the launch. Agent defaults with a project list that fails to refresh was not tested.
 
-Test providers are deterministic, so whether a real model starts workers only for the listed targets was not observed. No paid provider smoke or native device tests ran. The Paseo minimum remains `>=0.15.0`.
+Test providers are deterministic. The author of #78 also reported one real task with Claude, using a build that included #76: the coordinator started in the configured project, and only the two selected projects got workers. The opt-in provider smoke and native device tests did not run. The Paseo minimum remains `>=0.15.0`.
 
 ## Coordinator workspace title — 2026-12-24
 
