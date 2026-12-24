@@ -13,7 +13,7 @@ import {
 } from "../shared/contracts";
 import { buildOrchestrationPrompt } from "../shared/prompt";
 import { AttachmentStore, isVisionImage } from "./attachments";
-import { listProjects, validateTargets } from "./projects";
+import { listProjects, validateCoordinatorProject, validateTargets } from "./projects";
 import { archiveEmptyWorkspaces } from "./workspace-cleanup";
 
 export function deriveTitle(task: string) {
@@ -22,8 +22,11 @@ export function deriveTitle(task: string) {
 
 export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new AttachmentStore()) {
   const input = launchSchema.parse(raw);
-  const projects = validateTargets(input.projects, await listProjects(paseo), input.isolation);
-  const first = projects[0]!;
+  const registered = await listProjects(paseo);
+  const targets = validateTargets(input.projects, registered, input.isolation);
+  const home = input.coordinatorProject
+    ? validateCoordinatorProject(input.coordinatorProject, registered)
+    : targets[0]!;
   const { config } = await paseo.config.get();
   if (config.mcp.enabled === false || !config.mcp.injectIntoAgents)
     throw new Error(
@@ -40,7 +43,7 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
     ].some((t) => policy?.disabledTools?.includes(t))
   )
     throw new Error("The selected provider's tool policy disables a required multi-project tool.");
-  const snapshot = await paseo.providers.waitForReady({ cwd: first.projectRootPath });
+  const snapshot = await paseo.providers.waitForReady({ cwd: home.projectRootPath });
   const provider = snapshot.entries.find((p) => p.provider === input.config.provider);
   if (!provider?.enabled || provider.status !== "ready")
     throw new Error(provider?.error || "The selected provider is not ready on this host.");
@@ -52,14 +55,14 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   };
   const features = await paseo.providers.listFeatures({
     ...agentConfig,
-    cwd: first.projectRootPath,
+    cwd: home.projectRootPath,
   });
   if (features.error) throw new Error(features.error);
   const files = await store.resolve(input.attachments || []);
   const attachments = files.map(({ bytes: _bytes, ...file }) => file);
   // Both operations use daemon-owned idempotency; a lost RPC response can be retried unchanged.
   const workspace = await paseo.workspaces.create({
-    source: { kind: "directory", path: first.projectRootPath, projectId: first.projectId },
+    source: { kind: "directory", path: home.projectRootPath, projectId: home.projectId },
     title: deriveTitle(input.task),
     idempotencyKey: `multi-project:${input.id}:context`,
   });

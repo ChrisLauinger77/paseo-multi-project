@@ -1,5 +1,13 @@
 # Validation
 
+## Coordinator project setting — 2026-12-24
+
+On macOS arm64 with Node 22.23.2 (CI pins 22.24.0) and npm 10.9.8, formatting, typecheck, lint and the format check passed. All 40 unit tests and 29 compatibility tests passed against stock Paseo 0.22.4, and all ten browser tests passed (56.6 seconds) with Chrome Headless Shell 161.0.8219.4. The same source passed typecheck and the same tests in a separate Paseo 0.15.0 installation. Versions between them were not rerun.
+
+The compatibility tests launch from a non-Git coordinator project with Worktree targets, check that this project is absent from the coordinator's prompt, create a target worktree through the coordinator's tools, and check provider options in the coordinator project's directory. They also cover the unset setting, a removed and a changed project, and one coordinator after a lost response when the setting loads before the retry. The browser tests save, keep, clear and replace the setting, block a launch with a removed or changed project, and retry a launch after a failed settings read. They also check that a settings read failure after a successful one blocks the launch. Agent defaults with a project list that fails to refresh was not tested.
+
+Test providers are deterministic, so whether a real model starts workers only for the listed targets was not observed. No paid provider smoke or native device tests ran. The Paseo minimum remains `>=0.15.0`.
+
 ## Coordinator workspace title — 2026-12-24
 
 On macOS arm64 with Node 22.23.2 (CI pins 22.24.0) and npm 10.9.8, formatting, typecheck, lint and the format check passed. All 30 unit tests, 24 compatibility tests and eight browser tests passed against stock Paseo 0.22.4 with Chrome Headless Shell 161.0.8219.4. The same source passed typecheck and the same tests in a separate Paseo 0.15.0 installation. Versions between them were not rerun. The new compatibility test checks the workspace and coordinator titles and an unchanged launch retry. No paid provider smoke or native device tests ran.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { validateTargets } from "./projects";
+import { validateCoordinatorProject, validateTargets } from "./projects";
 import { launchSchema, type TaskProject } from "../shared/contracts";
+import { agentDefaults } from "../shared/agent-defaults";
 import { sortProjects } from "../shared/projects";
 const git: TaskProject = {
   projectId: "git",
@@ -29,6 +30,31 @@ describe("registered target validation", () => {
       "every selected project",
     );
     expect(validateTargets([git], [git, notes], "worktree")).toEqual([git]);
+  });
+});
+
+describe("coordinator project", () => {
+  it("accepts a registered project of any kind, also after a rename", () => {
+    const renamed = { ...notes, projectCustomName: "Renamed" };
+    expect(validateCoordinatorProject(notes, [git, renamed])).toEqual(notes);
+  });
+  it("names a removed or changed project instead of falling back", () => {
+    expect(() => validateCoordinatorProject(notes, [git])).toThrow(
+      "Coordinator project Notes is no longer registered",
+    );
+    for (const change of [{ projectRootPath: "/moved" }, { projectKind: "git" as const }])
+      expect(() => validateCoordinatorProject(notes, [{ ...notes, ...change }])).toThrow(
+        "Coordinator project Notes changed",
+      );
+  });
+  it("reads version 1 settings saved without the field", () => {
+    const saved = { providers: { codex: { model: "test" } }, isolation: "worktree" };
+    expect(agentDefaults.version).toBe(1);
+    expect(agentDefaults.schema.parse(saved)).toEqual(saved);
+    expect(agentDefaults.schema.parse({ ...saved, coordinatorProject: notes })).toEqual({
+      ...saved,
+      coordinatorProject: notes,
+    });
   });
 });
 
