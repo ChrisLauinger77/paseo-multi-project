@@ -1,5 +1,13 @@
 # Validation
 
+## Release 0.4.0 preflight — 2026-12-25
+
+On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. `npm audit --omit=dev` reported no vulnerabilities. All 40 unit tests and 31 compatibility tests passed against stock Paseo 0.22.4, and all 13 browser tests passed (1.1 minutes) with Chrome Headless Shell 161.0.8219.4.
+
+This release adds the settings button described below and updates development dependencies. Paseo 0.15.0 and the versions between it and 0.22.4 were not rerun. Tests used isolated daemons and deterministic providers. The opt-in provider smoke and native device tests did not run.
+
+The package dry run included 37 files covering the manifest, both entry points, 27 runtime modules, the overview and both declared assets. The stock daemon loaded the packed source without development dependencies. The listing screenshot was replaced with one from this browser run because the task screen now shows the settings button. The Paseo minimum remains `>=0.15.0`. Provider data delivery and attachment retention are unchanged.
+
 ## Settings button on the task screen — 2026-12-24
 
 On Linux x64, typecheck, lint, the format check, all 71 unit and compatibility tests and all 13 browser tests passed against stock Paseo 0.22.4. The desktop and compact form tests open Agent defaults with the new button, go back and check that the task text and selected projects are kept. Another test holds a launch and checks that the button is disabled until it finishes; it failed before the fix. The button uses `openSettings`, which the published 0.15.0 plugin types already declare; the change was not run on 0.15.0. The provider smoke and native devices were not tested.
