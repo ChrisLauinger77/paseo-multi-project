@@ -9,12 +9,14 @@ import {
   agentFieldGrid,
   agentFieldStyle,
   isolationOptions,
+  worktreeBaseOptions,
 } from "./agent-options";
-import type { TaskAgentConfig, TaskCatalog, TaskFeatures } from "../shared/contracts";
+import type { TaskAgentConfig, TaskCatalog, TaskFeatures, WorktreeBase } from "../shared/contracts";
 
 export function TaskSettings({
   config,
   isolation,
+  worktreeBase,
   providers,
   features,
   canWorktree,
@@ -26,9 +28,11 @@ export function TaskSettings({
   setConfig,
   setFeatureValue,
   setIsolation,
+  setWorktreeBase,
 }: {
   config: TaskAgentConfig | null;
   isolation: "local" | "worktree";
+  worktreeBase: WorktreeBase;
   providers: TaskCatalog["providers"];
   features: TaskFeatures["features"];
   canWorktree: boolean;
@@ -40,6 +44,7 @@ export function TaskSettings({
   setConfig(config: TaskAgentConfig): void;
   setFeatureValue(id: string, value: boolean | string | null): void;
   setIsolation(value: "local" | "worktree"): void;
+  setWorktreeBase(value: WorktreeBase): void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const provider = providers.find((p) => p.id === config?.provider);
@@ -71,6 +76,18 @@ export function TaskSettings({
             disabled={pending || !canWorktree}
           />
         </View>
+        {isolation === "worktree" ? (
+          <View style={field}>
+            <CompactSelect
+              theme={theme}
+              label="Worktree base"
+              value={worktreeBase}
+              options={worktreeBaseOptions}
+              onValueChange={setWorktreeBase}
+              disabled={pending}
+            />
+          </View>
+        ) : null}
         <View style={field}>
           <AgentProviderSelect
             theme={theme}
@@ -97,6 +114,12 @@ export function TaskSettings({
           ? "Local uses existing checkouts. Worktree creates a separate Git checkout per project."
           : "Worktree requires every selected project to be a Git repository."}
       </Text>
+      {isolation === "worktree" && worktreeBase === "current" ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+          Each worktree starts from the branch checked out in its project, including unpushed
+          commits. Uncommitted changes are not included.
+        </Text>
+      ) : null}
       {config ? (
         <>
           <Pressable

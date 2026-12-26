@@ -5,6 +5,7 @@ import type {
   TaskLaunchResult,
   TaskProject,
   TaskAttachment,
+  WorktreeBase,
 } from "../shared/contracts";
 export interface TaskFormState {
   task: string;
@@ -13,6 +14,7 @@ export interface TaskFormState {
   attachmentError: string | null;
   projects: TaskProject[];
   isolation: Isolation;
+  worktreeBase: WorktreeBase;
   /** Where the coordinator starts. Null is the first selected project, undefined is not known yet. */
   coordinatorProject: TaskProject | null | undefined;
   /** The saved setting differs from the one an outstanding launch attempt uses. */
@@ -33,6 +35,7 @@ export function createTaskForm() {
     attachmentError: null,
     projects: [],
     isolation: "local",
+    worktreeBase: "default",
     coordinatorProject: undefined,
     coordinatorSettingChanged: false,
     config: null,
@@ -42,6 +45,7 @@ export function createTaskForm() {
   };
   const listeners = new Set<() => void>();
   let preferredIsolation: Isolation | null = null;
+  let preferredWorktreeBase: WorktreeBase | null = null;
   let savedCoordinator: TaskProject | null | undefined;
   let attempt: { fingerprint: string; request: TaskLaunch } | undefined;
   function launchInput(config: TaskAgentConfig, coordinatorProject?: TaskProject | null) {
@@ -50,6 +54,8 @@ export function createTaskForm() {
       attachments: state.attachments,
       projects: state.projects,
       isolation: state.isolation,
+      ...(state.isolation === "worktree" &&
+        state.worktreeBase === "current" && { worktreeBase: state.worktreeBase }),
       ...(coordinatorProject && { coordinatorProject }),
       config,
     };
@@ -73,6 +79,7 @@ export function createTaskForm() {
     state.isolation = state.projects.every((p) => p.projectKind === "git")
       ? (preferredIsolation ?? "local")
       : "local";
+    state.worktreeBase = preferredWorktreeBase ?? "default";
     resolveCoordinator();
     for (const listener of listeners) listener();
   }
@@ -107,6 +114,16 @@ export function createTaskForm() {
     setDefaultIsolation(isolation: Isolation) {
       if (preferredIsolation) return;
       preferredIsolation = isolation;
+      publish({});
+    },
+    setWorktreeBase(worktreeBase: WorktreeBase) {
+      if (state.pending) return;
+      preferredWorktreeBase = worktreeBase;
+      edit({});
+    },
+    setDefaultWorktreeBase(worktreeBase: WorktreeBase) {
+      if (preferredWorktreeBase) return;
+      preferredWorktreeBase = worktreeBase;
       publish({});
     },
     /** Undefined means the setting cannot be read, which blocks new launches. */
@@ -145,8 +162,9 @@ export function createTaskForm() {
         state.coordinatorProject === undefined
       )
         return null;
-      // A default that loads late must not change the request identity of a retry.
+      // Defaults that load late must not change the request identity of a retry.
       preferredIsolation ??= state.isolation;
+      preferredWorktreeBase ??= state.worktreeBase;
       const input = launchInput(state.config, state.coordinatorProject);
       const fingerprint = JSON.stringify(input);
       publish({ pending: true, error: null });

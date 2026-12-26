@@ -95,6 +95,7 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
         task: input.task,
         projects: input.projects,
         isolation: input.isolation,
+        worktreeBase: input.worktreeBase,
         agent: input.config,
         attachments,
       }),

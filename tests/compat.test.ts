@@ -13,6 +13,7 @@ import {
   type TaskLaunch,
   type TaskLaunchResult,
 } from "../shared/contracts";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { AttachmentStore } from "../server/attachments";
 import { access, writeFile, readFile, mkdir, readdir } from "node:fs/promises";
@@ -391,6 +392,89 @@ test("starts the coordinator in a non-Git project that is not a worker target", 
     expect(cleanup.workspaceCleanupErrors || []).toEqual([]);
     await access(notes.projectRootPath);
     expect((await f.paseo.projects.list()).projects).toHaveLength(f.projects.length);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("starts worktrees from the current local branch, including unpushed commits", async () => {
+  const f = await fixture();
+  try {
+    const [target, detached] = f.request.projects;
+    const extra = path.join(path.dirname(target!.projectRootPath), "unrelated");
+    execFileSync("git", ["init", "-b", "private-name", extra]);
+    await f.driver.addProject(extra);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-C", cwd, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+        { encoding: "utf8" },
+      ).trim();
+    const root = target!.projectRootPath;
+    // The remote copies of both branches lack the local commit.
+    git(root, "remote", "add", "origin", path.join(root, "missing-remote"));
+    git(root, "update-ref", "refs/remotes/origin/main", "main");
+    git(root, "update-ref", "refs/remotes/origin/feature/base", "main");
+    git(root, "checkout", "-b", "feature/base");
+    git(root, "commit", "--allow-empty", "-m", "Unpushed");
+    const unpushed = git(root, "rev-parse", "HEAD");
+    expect(unpushed).not.toBe(git(root, "rev-parse", "main"));
+    git(detached!.projectRootPath, "checkout", "--detach");
+
+    const input: TaskLaunch = { ...f.request, isolation: "worktree", worktreeBase: "current" };
+    const coordinator = await f.launch(input);
+    const prompt = JSON.stringify(await deadline(f.firstPrompt.promise, "coordinator prompt"));
+    expect(prompt).toContain("Pass baseBranch set to that project's currentBranchRef");
+    expect(prompt).not.toContain("default branch-off policy");
+    // Switching branches must not turn an unchanged retry into a different request.
+    git(root, "checkout", "main");
+    expect(await f.launch(input)).toEqual(coordinator);
+    git(root, "checkout", "feature/base");
+
+    const tools = await f.tools(coordinator.agentId);
+    async function discover(agentId: string) {
+      const result = await (await f.tools(agentId)).invoke(DISCOVERY_TOOL, {});
+      return (
+        result.structuredContent as {
+          projects: {
+            path: string;
+            currentBranchRef?: string | null;
+            currentBranchError?: string;
+          }[];
+        }
+      ).projects;
+    }
+    const projects = await discover(coordinator.agentId);
+    const found = (directory: string) => projects.find((p) => p.path === directory)!;
+    expect(found(detached!.projectRootPath)).toMatchObject({
+      currentBranchRef: null,
+      currentBranchError: "No branch is checked out (detached HEAD).",
+    });
+    const baseBranch = found(root).currentBranchRef;
+    expect(baseBranch).toBe("refs/heads/feature/base");
+    // Branch names reach the provider only for selected targets of a Current branch task.
+    expect(found(extra)).not.toHaveProperty("currentBranchRef");
+    expect(JSON.stringify(projects)).not.toContain("private-name");
+    const other = await f.launch({
+      ...f.request,
+      id: "5b0c1f1e-6a53-4d0b-9a49-0f6f6c2f7d11",
+      isolation: "worktree",
+    });
+    expect(JSON.stringify(await discover(other.agentId))).not.toContain("currentBranch");
+    async function worktreeHead(options: object) {
+      const created = await tools.invoke("create_workspace", {
+        projectId: target!.projectId,
+        path: root,
+        isolation: "worktree",
+        ...options,
+      });
+      expect(created.isError).not.toBe(true);
+      const { workspaceId } = created.structuredContent as { workspaceId: string };
+      const workspace = (await f.paseo.workspaces.ref(workspaceId).refresh())!;
+      return git(workspace.workspaceDirectory, "rev-parse", "HEAD");
+    }
+    expect(await worktreeHead({ baseBranch })).toBe(unpushed);
+    expect(await worktreeHead({})).toBe(git(root, "rev-parse", "main"));
   } finally {
     await f.close();
   }

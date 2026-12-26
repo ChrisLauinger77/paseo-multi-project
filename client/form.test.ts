@@ -52,6 +52,44 @@ it("starts with the default isolation and keeps the user's choice", () => {
   f.toggleProject(notes);
   expect(f.getState().isolation).toBe("local");
 });
+it("sends the current branch as worktree base only for Worktree tasks", async () => {
+  const requests: TaskLaunch[] = [];
+  const client = {
+    prepare: async () => ({ id: "30beb5e0-a914-400a-9396-ec36defca468" }),
+    launch: async (request: TaskLaunch) => {
+      requests.push(request);
+      return { agentId: "coordinator", workspaceId: "workspace" };
+    },
+  };
+  const f = ready();
+  f.setDefaultWorktreeBase("current");
+  await f.submit(client);
+  expect(requests[0]).not.toHaveProperty("worktreeBase");
+  f.setIsolation("worktree");
+  await f.submit(client);
+  expect(requests[1]).toMatchObject({ isolation: "worktree", worktreeBase: "current" });
+  f.setWorktreeBase("default");
+  f.setDefaultWorktreeBase("current");
+  await f.submit(client);
+  expect(requests[2]).not.toHaveProperty("worktreeBase");
+});
+it("keeps the worktree base of a launch attempt when the default loads before its retry", async () => {
+  const f = ready();
+  f.setIsolation("worktree");
+  const requests: TaskLaunch[] = [];
+  const client = {
+    prepare: async () => ({ id: "30beb5e0-a914-400a-9396-ec36defca468" }),
+    launch: async (request: TaskLaunch) => {
+      requests.push(request);
+      if (requests.length === 1) throw Error("Disconnected after creation");
+      return { agentId: "coordinator", workspaceId: "workspace" };
+    },
+  };
+  expect(await f.submit(client)).toBeNull();
+  f.setDefaultWorktreeBase("current");
+  await f.submit(client);
+  expect(requests[1]).toBe(requests[0]);
+});
 it("retains inputs and the same request identity after a lost response", async () => {
   const f = ready();
   let calls = 0;

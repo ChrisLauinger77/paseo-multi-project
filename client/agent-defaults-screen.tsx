@@ -18,6 +18,7 @@ import {
   AgentOptions,
   AgentProviderSelect,
   isolationOptions,
+  worktreeBaseOptions,
 } from "./agent-options";
 import { CompactSelect } from "./compact-select";
 
@@ -197,6 +198,16 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
           disabled={saving || Boolean(draft)}
           onValueChange={(isolation) =>
             void settings.save({ ...settings.values, isolation }, settings.revision)
+          }
+        />
+        <CompactSelect
+          theme={theme}
+          label="Default worktree base"
+          value={settings.values.worktreeBase}
+          options={worktreeBaseOptions}
+          disabled={saving || Boolean(draft)}
+          onValueChange={(worktreeBase) =>
+            void settings.save({ ...settings.values, worktreeBase }, settings.revision)
           }
         />
         <CompactSelect

@@ -66,6 +66,8 @@ export const importAttachmentRpc = defineRpc({
 
 export const isolationSchema = z.enum(["local", "worktree"]);
 export type Isolation = z.infer<typeof isolationSchema>;
+export const worktreeBaseSchema = z.enum(["default", "current"]);
+export type WorktreeBase = z.infer<typeof worktreeBaseSchema>;
 export const launchSchema = z
   .object({
     id: z.uuid(),
@@ -76,6 +78,8 @@ export const launchSchema = z
       .refine((value) => Boolean(value.trim()), "Enter a task"),
     projects: z.array(projectSchema).min(1).max(100),
     isolation: isolationSchema,
+    // Where worktrees start. Omitted: the repository's default branch.
+    worktreeBase: worktreeBaseSchema.optional(),
     // Home of the coordinator workspace, not a worker target. Omitted: first selected project.
     coordinatorProject: projectSchema.optional(),
     config: agentConfigSchema,
