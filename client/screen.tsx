@@ -32,6 +32,10 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
   useEffect(() => {
     if (defaultIsolation) form.setDefaultIsolation(defaultIsolation);
   }, [form, defaultIsolation]);
+  const defaultWorktreeBase = defaults.status === "ready" ? defaults.values.worktreeBase : null;
+  useEffect(() => {
+    if (defaultWorktreeBase) form.setDefaultWorktreeBase(defaultWorktreeBase);
+  }, [form, defaultWorktreeBase]);
   const savedCoordinator =
     defaults.status === "ready" ? (defaults.values.coordinatorProject ?? null) : undefined;
   useEffect(() => {
@@ -301,6 +305,7 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
       <TaskSettings
         config={state.config}
         isolation={state.isolation}
+        worktreeBase={state.worktreeBase}
         providers={providers}
         features={features.data?.features || []}
         canWorktree={canWorktree}
@@ -312,6 +317,7 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
         setConfig={form.setConfig}
         setFeatureValue={features.setFeatureValue}
         setIsolation={form.setIsolation}
+        setWorktreeBase={form.setWorktreeBase}
       />
       {defaults.status === "error" || defaults.status === "invalid" ? (
         <View style={styles.group}>

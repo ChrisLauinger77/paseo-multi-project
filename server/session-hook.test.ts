@@ -45,6 +45,35 @@ it("gives a valid coordinator discovery and attachment tools", async () => {
   expect(result?.tools.map((tool) => tool.name)).toEqual([DISCOVERY_TOOL, ATTACHMENTS_TOOL]);
   expect(paseo.agents.ref).not.toHaveBeenCalled();
 });
+it("reads branches only for selected targets that still match the registry", async () => {
+  const project = (name: string, projectRootPath = `/missing/${name}`) => ({
+    projectId: name,
+    projectDisplayName: name,
+    projectRootPath,
+    projectKind: "git" as const,
+  });
+  const registered = [project("selected"), project("moved"), project("unrelated")];
+  const task = {
+    isolation: "worktree",
+    worktreeBase: "current",
+    projects: [project("selected"), project("moved", "/old"), project("removed")],
+  };
+  async function withBranches(input: object) {
+    const result = await hook(
+      { request: request({ ...labels, [INPUT_LABEL]: JSON.stringify(input) }) },
+      { paseo },
+    );
+    const context = { paseo: { projects: { list: async () => ({ projects: registered }) } } };
+    const { structuredContent } = await result!.tools[0]!.execute({}, context as never);
+    return (structuredContent as { projects: { projectId: string }[] }).projects
+      .filter((p) => "currentBranchRef" in p)
+      .map((p) => p.projectId);
+  }
+  expect(await withBranches(task)).toEqual(["selected"]);
+  expect(await withBranches({ ...task, worktreeBase: undefined })).toEqual([]);
+  expect(await withBranches({ ...task, worktreeBase: "default" })).toEqual([]);
+  expect(await withBranches({ ...task, isolation: "local" })).toEqual([]);
+});
 it("gives a valid worker only its parent's attachment tool", async () => {
   const result = await hook({ request: request({ "paseo.parent-agent-id": "parent" }) }, { paseo });
   expect(result?.tools.map((tool) => tool.name)).toEqual([ATTACHMENTS_TOOL]);
