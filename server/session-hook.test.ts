@@ -58,12 +58,15 @@ it("reads branches only for selected targets that still match the registry", asy
     worktreeBase: "current",
     projects: [project("selected"), project("moved", "/old"), project("removed")],
   };
-  async function withBranches(input: object) {
+  async function withBranches(input: object, signal = new AbortController().signal) {
     const result = await hook(
       { request: request({ ...labels, [INPUT_LABEL]: JSON.stringify(input) }) },
       { paseo },
     );
-    const context = { paseo: { projects: { list: async () => ({ projects: registered }) } } };
+    const context = {
+      paseo: { projects: { list: async () => ({ projects: registered }) } },
+      signal,
+    };
     const { structuredContent } = await result!.tools[0]!.execute({}, context as never);
     return (structuredContent as { projects: { projectId: string }[] }).projects
       .filter((p) => "currentBranchRef" in p)
@@ -73,6 +76,8 @@ it("reads branches only for selected targets that still match the registry", asy
   expect(await withBranches({ ...task, worktreeBase: undefined })).toEqual([]);
   expect(await withBranches({ ...task, worktreeBase: "default" })).toEqual([]);
   expect(await withBranches({ ...task, isolation: "local" })).toEqual([]);
+  const cancelled = AbortSignal.abort(new Error("Task cancelled"));
+  await expect(withBranches(task, cancelled)).rejects.toThrow("Task cancelled");
 });
 it("gives a valid worker only its parent's attachment tool", async () => {
   const result = await hook({ request: request({ "paseo.parent-agent-id": "parent" }) }, { paseo });
