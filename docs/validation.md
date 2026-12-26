@@ -1,6 +1,14 @@
 # Validation
 
-## Worktree base setting (unreleased) — 2026-12-26
+## Release 0.5.0 preflight — 2026-12-26
+
+On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. `npm audit --omit=dev` reported no vulnerabilities. All 58 unit tests and 32 compatibility tests passed against stock Paseo 0.22.4, and all 13 browser tests passed (1.1 minutes) with Chrome Headless Shell 161.0.8219.4.
+
+This release adds the worktree base setting described below. Before the version bump, the same source passed typecheck and the compatibility tests in a separate stock Paseo 0.15.0 installation with Node 24.24.0. Versions between 0.15.0 and 0.22.4 were not rerun. Tests used isolated daemons and deterministic providers. The opt-in provider smoke and native device tests did not run.
+
+The package dry run included 38 files covering the manifest, both entry points, 28 runtime modules, the overview and both declared assets. The stock daemon loaded the packed source without development dependencies. The listing screenshot was replaced with one from this browser run because the task form now shows the worktree base. The Paseo minimum remains `>=0.15.0`. Tasks that start worktrees from the current branch now send the selected projects' branch names to the agent provider. Attachment retention is unchanged.
+
+## Worktree base setting — 2026-12-26
 
 On Linux x64 with Node 24.24.0 (CI pins 22.24.0), typecheck, lint, 58 unit tests, 32 compatibility tests and all 13 browser tests passed against stock Paseo 0.22.4. Typecheck and the 32 compatibility tests also passed in a separate 0.15.0 installation; browser tests did not run there.
 
