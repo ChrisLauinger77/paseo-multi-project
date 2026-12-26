@@ -224,7 +224,6 @@ test.each([false, true])(
           name: p.projectCustomName || p.projectDisplayName,
           path: p.projectRootPath,
           kind: p.projectKind,
-          ...(p.projectKind === "git" && { currentBranchRef: "refs/heads/main" }),
         })),
       });
       const ordinary = await f.plainAgent();
@@ -402,6 +401,9 @@ test("starts worktrees from the current local branch, including unpushed commits
   const f = await fixture();
   try {
     const [target, detached] = f.request.projects;
+    const extra = path.join(path.dirname(target!.projectRootPath), "unrelated");
+    execFileSync("git", ["init", "-b", "private-name", extra]);
+    await f.driver.addProject(extra);
     const git = (cwd: string, ...args: string[]) =>
       execFileSync(
         "git",
@@ -430,13 +432,35 @@ test("starts worktrees from the current local branch, including unpushed commits
     git(root, "checkout", "feature/base");
 
     const tools = await f.tools(coordinator.agentId);
-    const { projects } = (await tools.invoke(DISCOVERY_TOOL, {})).structuredContent as {
-      projects: { projectId: string; currentBranchRef?: string | null }[];
-    };
-    const found = (id: string) => projects.find((p) => p.projectId === id)!;
-    expect(found(detached!.projectId).currentBranchRef).toBeNull();
-    const baseBranch = found(target!.projectId).currentBranchRef;
+    async function discover(agentId: string) {
+      const result = await (await f.tools(agentId)).invoke(DISCOVERY_TOOL, {});
+      return (
+        result.structuredContent as {
+          projects: {
+            path: string;
+            currentBranchRef?: string | null;
+            currentBranchError?: string;
+          }[];
+        }
+      ).projects;
+    }
+    const projects = await discover(coordinator.agentId);
+    const found = (directory: string) => projects.find((p) => p.path === directory)!;
+    expect(found(detached!.projectRootPath)).toMatchObject({
+      currentBranchRef: null,
+      currentBranchError: "No branch is checked out (detached HEAD).",
+    });
+    const baseBranch = found(root).currentBranchRef;
     expect(baseBranch).toBe("refs/heads/feature/base");
+    // Branch names reach the provider only for selected targets of a Current branch task.
+    expect(found(extra)).not.toHaveProperty("currentBranchRef");
+    expect(JSON.stringify(projects)).not.toContain("private-name");
+    const other = await f.launch({
+      ...f.request,
+      id: "5b0c1f1e-6a53-4d0b-9a49-0f6f6c2f7d11",
+      isolation: "worktree",
+    });
+    expect(JSON.stringify(await discover(other.agentId))).not.toContain("currentBranch");
     async function worktreeHead(options: object) {
       const created = await tools.invoke("create_workspace", {
         projectId: target!.projectId,

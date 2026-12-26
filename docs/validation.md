@@ -2,9 +2,9 @@
 
 ## Worktree base setting (unreleased) — 2026-12-26
 
-On Linux x64 with Node 24.24.0 (CI pins 22.24.0), typecheck, lint, 42 unit tests, 32 compatibility tests and all 13 browser tests passed against stock Paseo 0.22.4. Typecheck and the 32 compatibility tests also passed in a separate 0.15.0 installation; browser tests did not run there.
+On Linux x64 with Node 24.24.0 (CI pins 22.24.0), typecheck, lint, 54 unit tests, 32 compatibility tests and all 13 browser tests passed against stock Paseo 0.22.4. Typecheck and the 32 compatibility tests also passed in a separate 0.15.0 installation; browser tests did not run there.
 
-A new compatibility test checks out a branch with an unpushed commit that its remote ref lacks. The discovery tool returns the local branch ref, `create_workspace` with that ref starts the worktree at the unpushed commit, and omitting it still starts from the default branch. The test also covers a detached HEAD and an unchanged launch retry after a branch switch. The coordinator settings browser test saves the new default and launches with it. The tests call the tools directly; a real model following the new prompt instruction has not been exercised.
+A new compatibility test checks out a branch with an unpushed commit that its remote ref lacks. The discovery tool returns the local branch ref, `create_workspace` with that ref starts the worktree at the unpushed commit, and omitting it still starts from the default branch. The test also covers a detached HEAD, an unchanged launch retry after a branch switch, and that branch names of unselected projects and of Default branch tasks are not returned. Unit tests cover the limit of four concurrent Git lookups and branch names Paseo cannot use exactly. A probe of the 0.22.4 base resolver confirmed that it trims a trailing non-breaking space and refuses names ending in `/HEAD`. The coordinator settings browser test saves the new default and launches with it. The tests call the tools directly; a real model following the new prompt instruction has not been exercised.
 
 ## Release 0.4.0 preflight — 2026-12-25
 

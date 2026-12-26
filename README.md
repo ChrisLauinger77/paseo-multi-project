@@ -60,7 +60,7 @@ Use **Choose project context** in settings to edit provider options that come fr
 With Worktree isolation, each worker gets a new branch in its own checkout. **Worktree base** chooses where that branch starts:
 
 - **Default branch** (the initial setting) uses the repository's default branch, usually the remote's, whatever is checked out in the project.
-- **Current branch** uses the local branch checked out in each project's root directory when the coordinator prepares the task. Unpushed commits are included; uncommitted changes are not. A project without a checked-out branch (detached HEAD) is reported as failed and the others continue.
+- **Current branch** uses the local branch checked out in each project's root directory when the coordinator prepares the task. Unpushed commits are included; uncommitted changes are not. A project without a checked-out branch (detached HEAD) is reported as failed and the others continue. So is one whose branch name Paseo cannot use exactly: names ending in `/HEAD` or in whitespace such as a non-breaking space.
 
 ### Coordinator project
 
@@ -98,7 +98,7 @@ Do not delete agents, workspaces or the fork branches as part of initial testing
 
 ## Data and scope
 
-The plugin reads the current host's registered projects, provider catalog/configuration, and agent records. It stores task identity and selected input as labels on the coordinator; Paseo stores prompts and agent history normally. Project names/paths, the task, attachments and worker results are sent to the configured agent providers as part of normal operation. There is no separate hosted plugin service, telemetry or additional API key.
+The plugin reads the current host's registered projects, provider catalog/configuration, and agent records. It stores task identity and selected input as labels on the coordinator; Paseo stores prompts and agent history normally. Project names/paths, the task, attachments and worker results are sent to the configured agent providers as part of normal operation. For tasks with **Worktree base** set to Current branch, so are the current branch names of the selected projects. There is no separate hosted plugin service, telemetry or additional API key.
 
 Attachment copies and integrity metadata are saved on the daemon host under `~/.paseo-multi-project/attachments`. The plugin does not write them into selected repositories or modify original files. Copies are never pruned automatically: removed drafts and failed launches still leave copies, as do task archival and plugin removal. Delete a copy only when no task or retry needs it. Deleting a copy that a coordinator references, including an archived coordinator, makes that task's attachment tool and launch retries fail. Task labels store references and file metadata, not file bytes. Set `PASEO_MULTI_PROJECT_DATA_DIR` in the daemon environment to choose another attachment directory; tests always use a temporary directory.
 

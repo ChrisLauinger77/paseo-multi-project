@@ -32,7 +32,7 @@ export function buildOrchestrationPrompt(input: {
     input.isolation === "worktree"
       ? `Use Paseo's managed worktree creation (${
           input.worktreeBase === "current"
-            ? `branch-off mode from each project's current branch). Pass baseBranch set to that project's currentBranchRef exactly as ${DISCOVERY_TOOL} returned it, including the refs/heads/ prefix. If currentBranchRef is null, record that project as failed because it has no readable current branch, and continue with the others. Never omit baseBranch or substitute another branch.`
+            ? `branch-off mode from each project's current branch). Pass baseBranch set to that project's currentBranchRef exactly as ${DISCOVERY_TOOL} returned it, including the refs/heads/ prefix. If currentBranchRef is null or missing, record that project as failed with its currentBranchError, and continue with the others. Never omit baseBranch or substitute another branch.`
             : "default branch-off policy)."
         } Only Git projects are valid. Never implement worktree creation with shell commands and never fall back to Local if worktree creation fails.`
       : "Local adopts the project's existing root directory through Paseo's normal workspace behavior; do not create directories or worktrees.",
