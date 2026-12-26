@@ -1,13 +1,18 @@
 import { View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import type { Isolation, TaskAgentConfig, TaskFeatures } from "../shared/contracts";
+import type { Isolation, TaskAgentConfig, TaskFeatures, WorktreeBase } from "../shared/contracts";
 import type { CatalogProvider } from "./agent-config";
 import { CompactSelect } from "./compact-select";
 
 export const isolationOptions: readonly { value: Isolation; label: string }[] = [
   { value: "local", label: "Local" },
   { value: "worktree", label: "Worktree" },
+];
+
+export const worktreeBaseOptions: readonly { value: WorktreeBase; label: string }[] = [
+  { value: "default", label: "Default branch" },
+  { value: "current", label: "Current branch" },
 ];
 
 export const agentFieldGrid = {

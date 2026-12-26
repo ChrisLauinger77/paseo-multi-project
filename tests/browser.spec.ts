@@ -631,6 +631,10 @@ test("stock browser starts the coordinator in the configured project", async ({ 
       .toBe(notes.projectId);
     await isolation.selectOption("worktree");
     await expect.poll(async () => (await readValues()).isolation).toBe("worktree");
+    const defaultBase = page.getByRole("combobox", { name: "Default worktree base", exact: true });
+    await expect(defaultBase).toHaveValue("default");
+    await defaultBase.selectOption("current");
+    await expect.poll(async () => (await readValues()).worktreeBase).toBe("current");
 
     // Saving and removing provider defaults keeps the setting.
     await provider.selectOption("codex");
@@ -647,6 +651,7 @@ test("stock browser starts the coordinator in the configured project", async ({ 
     expect(saved).toEqual({
       providers: {},
       isolation: "worktree",
+      worktreeBase: "current",
       coordinatorProject: expect.objectContaining({
         projectId: notes.projectId,
         projectRootPath: notes.projectRootPath,
@@ -665,6 +670,13 @@ test("stock browser starts the coordinator in the configured project", async ({ 
     const taskIsolation = page.getByRole("combobox", { name: "Isolation", exact: true });
     await expect(taskIsolation).toBeEnabled();
     await expect(taskIsolation).toHaveValue("worktree");
+    const taskBase = page.getByRole("combobox", { name: "Worktree base", exact: true });
+    await expect(taskBase).toHaveValue("current");
+    await expect(page.getByText("Uncommitted changes are not included.")).toBeVisible();
+    await taskIsolation.selectOption("local");
+    await expect(taskBase).toHaveCount(0);
+    await taskIsolation.selectOption("worktree");
+    await expect(taskBase).toHaveValue("current");
     await expect(page.getByTestId(`multi-project-target-${notes.projectId}`)).not.toBeChecked();
     const launch = page.getByTestId("multi-project-launch");
     await expect(launch).toBeEnabled();
@@ -676,6 +688,7 @@ test("stock browser starts the coordinator in the configured project", async ({ 
     expect(launchRequests).toHaveLength(1);
     expect(launchRequests[0]).toMatchObject({
       isolation: "worktree",
+      worktreeBase: "current",
       projects: [{ projectId: first!.projectId }],
       coordinatorProject: saved.coordinatorProject,
     });
@@ -701,6 +714,7 @@ test("stock browser starts the coordinator in the configured project", async ({ 
       .toEqual({
         providers: {},
         isolation: "worktree",
+        worktreeBase: "current",
       });
     await expect(page.getByRole("alert")).toHaveCount(0);
     await page.goto(taskUrl);

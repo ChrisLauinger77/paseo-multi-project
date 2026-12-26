@@ -47,13 +47,20 @@ The initial `--ref` selects the installed tag; it does not permanently pin all f
 
 1. Open **Multi-project tasks** in the sidebar or Command Center.
 2. Enter a task, optionally attach files, and select registered projects on this host. Projects are listed alphabetically by name. Search by name/path or use **Selected only** to review your selection; the project list scrolls within the form.
-3. Choose Local or Worktree and a provider/model. **Agent options** expands mode, thinking and provider-specific settings; its summary stays visible when collapsed. The same agent settings apply to the coordinator and all project workers. Worktree can be chosen before selecting projects and becomes unavailable when a selected project is not a Git repository.
+3. Choose Local or Worktree and a provider/model. **Agent options** expands mode, thinking and provider-specific settings; its summary stays visible when collapsed. The same agent settings apply to the coordinator and all project workers. Worktree can be chosen before selecting projects and becomes unavailable when a selected project is not a Git repository. **Worktree base** sets [where worktrees start](#worktree-base).
 4. Select **Start task**. The normal coordinator chat opens. The coordinator and its workspace are named after the first line of the task, up to 60 characters.
 5. Return to the plugin screen for the task list, worker status and links to their chats.
 
-To save your usual settings, select the settings button at the top right of the task screen, or open **Settings → Plugins** and the settings for **Multi-project tasks**, and choose a provider under **Agent defaults**. Save one model and set of agent options per provider, or remove that provider's saved configuration. **Default isolation** sets whether new tasks start with Local or Worktree; it is Local until you change it, and tasks with a non-Git project always use Local. **Coordinator project** sets where the coordinator starts, see [below](#coordinator-project). Selecting a provider in a new task copies its saved settings into the form, where you can adjust them for that task. Each Paseo host stores its own defaults and shares them with connected clients. The settings survive reloads and updates and are deleted when you remove the plugin installation.
+To save your usual settings, select the settings button at the top right of the task screen, or open **Settings → Plugins** and the settings for **Multi-project tasks**, and choose a provider under **Agent defaults**. Save one model and set of agent options per provider, or remove that provider's saved configuration. **Default isolation** sets whether new tasks start with Local or Worktree; it is Local until you change it, and tasks with a non-Git project always use Local. **Default worktree base** sets the [Worktree base](#worktree-base) for new tasks. **Coordinator project** sets where the coordinator starts, see [below](#coordinator-project). Selecting a provider in a new task copies its saved settings into the form, where you can adjust them for that task. Each Paseo host stores its own defaults and shares them with connected clients. The settings survive reloads and updates and are deleted when you remove the plugin installation.
 
 Use **Choose project context** in settings to edit provider options that come from a project. The task form checks these options where the coordinator starts: in the configured coordinator project, else in the first selected project. If any are unavailable there, **Remove unavailable options** drops them from that task. Changing a parent option also clears choices it hides. **Reset agent options** restores the provider's saved settings in the form.
+
+### Worktree base
+
+With Worktree isolation, each worker gets a new branch in its own checkout. **Worktree base** chooses where that branch starts:
+
+- **Default branch** (the initial setting) uses the repository's default branch, usually the remote's, whatever is checked out in the project.
+- **Current branch** uses the local branch checked out in each project's root directory when the coordinator prepares the task. Unpushed commits are included; uncommitted changes are not. A project without a checked-out branch (detached HEAD) is reported as failed and the others continue.
 
 ### Coordinator project
 

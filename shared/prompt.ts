@@ -1,11 +1,12 @@
 // Adapted from ChrisLauinger77/paseo, Apache-2.0. See NOTICE.
-import { ATTACHMENTS_TOOL } from "./contracts";
-import type { TaskAgentConfig, TaskProject, ResolvedAttachment } from "./contracts";
+import { ATTACHMENTS_TOOL, DISCOVERY_TOOL } from "./contracts";
+import type { TaskAgentConfig, TaskProject, ResolvedAttachment, WorktreeBase } from "./contracts";
 
 export function buildOrchestrationPrompt(input: {
   task: string;
   projects: readonly TaskProject[];
   isolation: "local" | "worktree";
+  worktreeBase?: WorktreeBase;
   agent: TaskAgentConfig;
   attachments?: readonly ResolvedAttachment[];
 }): string {
@@ -29,7 +30,11 @@ export function buildOrchestrationPrompt(input: {
     "1. Call multi_project_list_projects and validate each selected project ID, root path, and kind against the registered projects. Use only these selected IDs; never clone repositories or substitute another project. Record missing or changed targets as failures and continue with the others.",
     `2. For each valid target, call create_workspace with its projectId, path set to its rootPath, and isolation: "${input.isolation}".`,
     input.isolation === "worktree"
-      ? "Use Paseo's managed worktree creation (default branch-off policy). Only Git projects are valid. Never implement worktree creation with shell commands and never fall back to Local if worktree creation fails."
+      ? `Use Paseo's managed worktree creation (${
+          input.worktreeBase === "current"
+            ? `branch-off mode from each project's current branch). Pass baseBranch set to that project's currentBranchRef exactly as ${DISCOVERY_TOOL} returned it, including the refs/heads/ prefix. If currentBranchRef is null, record that project as failed because it has no readable current branch, and continue with the others. Never omit baseBranch or substitute another branch.`
+            : "default branch-off policy)."
+        } Only Git projects are valid. Never implement worktree creation with shell commands and never fall back to Local if worktree creation fails.`
       : "Local adopts the project's existing root directory through Paseo's normal workspace behavior; do not create directories or worktrees.",
     "3. Call create_agent once per successfully prepared project, passing the returned workspaceId, a short project-specific title, the worker configuration below, and an initialPrompt containing the user's task verbatim plus that project's scope. Ask each worker to inspect its repository instructions, implement and validate the task, and report changes, checks, and any failure or required user action.",
     ...(input.attachments?.length
