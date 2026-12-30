@@ -1232,7 +1232,12 @@ for (const compact of [false, true]) {
       // The settings button opens Agent defaults; going back keeps the unfinished task.
       await page.getByTestId("multi-project-settings").click();
       await expect(page.getByTestId("multi-project-agent-defaults")).toBeVisible();
-      await expect(page).toHaveURL(/\/plugins\/paseo-multi-project\/agent-defaults$/);
+      // Paseo 0.23 moved plugin settings from /settings/hosts to /plugins/hosts.
+      const settingsUrls = [
+        `http://${endpoint}/settings/hosts/${serverId}/plugins/paseo-multi-project/agent-defaults`,
+        `http://${endpoint}/plugins/hosts/${serverId}/paseo-multi-project/agent-defaults`,
+      ];
+      await expect(page).toHaveURL((current) => settingsUrls.includes(current.href));
       await page.goBack();
       await expect(prompt).toBeVisible();
       await expect(prompt).toHaveValue("Coordinate the test repositories");
