@@ -12,7 +12,7 @@ This is a standalone plugin. It requires no Paseo fork or upstream PR #5014. The
 
 ## Requirements
 
-- Requires Paseo daemon and connected app **0.15 or newer** (`>=0.15.0`). Automated checks cover 0.15.x, 0.16.x, 0.17.5, 0.19.3, 0.21.0, 0.21.3 and 0.22.4. Newer Paseo releases are accepted without a plugin update; please report incompatibilities.
+- Requires Paseo daemon and connected app **0.15 or newer** (`>=0.15.0`). Automated checks cover 0.15.x, 0.16.x, 0.17.5, 0.19.3, 0.21.0, 0.21.3, 0.22.4 and 0.23.2. Newer Paseo releases are accepted without a plugin update; please report incompatibilities.
 - An enabled, available coding-agent provider with Paseo tool delivery enabled. Both MCP and native delivery are exercised by automated compatibility tests.
 - Existing registered projects on one host. Worktree isolation requires all selected projects to be Git repositories.
 

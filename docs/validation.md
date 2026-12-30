@@ -1,5 +1,11 @@
 # Validation
 
+## Paseo 0.23.2 compatibility — 2026-12-30
+
+The [PR #89 CI run](https://github.com/ChrisLauinger77/paseo-multi-project/actions/runs/52734365391/job/163211602747) opened Agent defaults in both layouts but timed out checking the old URL. The browser test now accepts either settings route for the fixture's exact host and plugin. Both desktop and compact tests also passed on 0.22.4, including the checks that going back preserves the task draft.
+
+With the updated test in a separate installation of PR #89 (`0ddde28`), typecheck, lint, formatting checks, 58 unit tests, 34 compatibility tests and all 13 browser tests passed against stock Paseo 0.23.2. The run used Linux x64, Node 22.24.0, npm 10.9.9, Chrome Headless Shell 161.0.8219.4, isolated daemons and test providers. The plugin runtime and minimum Paseo version are unchanged. Native devices and the opt-in real-provider smoke were not tested.
+
 ## Release 0.6.0 preflight — 2026-12-30
 
 On macOS arm64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. All 58 unit tests, 34 compatibility tests and 13 browser tests passed against stock Paseo 0.22.4 with Chrome Headless Shell 161.0.8219.4. The tests used isolated daemons and test providers. The opt-in real-provider smoke and native device tests did not run. `npm audit --omit=dev` reported no vulnerabilities. The full install reported 16 vulnerabilities in the development dependency tree.
