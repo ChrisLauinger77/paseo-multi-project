@@ -5,7 +5,12 @@
     {
       "matchDatasources": ["npm"],
       "matchPackageNames": ["@getpaseo/*"],
-      "minimumReleaseAge": null
+      "minimumReleaseAge": null,
+      "schedule": ["* 0-3 * * *"],
+      "updateNotScheduled": false,
+      "dependencyDashboardApproval": false,
+      "automerge": true,
+      "platformAutomerge": false
     }
   ]
 }
