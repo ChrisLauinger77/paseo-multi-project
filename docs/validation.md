@@ -1,5 +1,13 @@
 # Validation
 
+## Release 0.6.0 preflight — 2026-12-30
+
+On macOS arm64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. All 58 unit tests, 34 compatibility tests and 13 browser tests passed against stock Paseo 0.22.4 with Chrome Headless Shell 161.0.8219.4. The tests used isolated daemons and test providers. The opt-in real-provider smoke and native device tests did not run. `npm audit --omit=dev` reported no vulnerabilities. The full install reported 16 vulnerabilities in the development dependency tree.
+
+Worktree naming coverage checks the workspace title and actual Git branch, verifies that follow-up worktrees start from the selected base even after the first worker commits, and replays a coordinator request seeded with a prompt recorded from v0.5.0. Before the version bump, all three focused compatibility tests and typecheck passed in a separate stock Paseo 0.15.0 installation. Changing a shared prompt line in a temporary checkout made the historical replay test fail with the expected key conflict. The Paseo minimum remains `>=0.15.0`.
+
+The package dry run contained 38 files, including the manifest, both entries, all runtime modules, the listing overview and both declared assets. The compatibility suite loaded the packed source without development dependencies. The declared screenshot still matches the current task form and shows sample data.
+
 ## Release 0.5.0 preflight — 2026-12-26
 
 On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint and the format check passed. `npm audit --omit=dev` reported no vulnerabilities. All 58 unit tests and 32 compatibility tests passed against stock Paseo 0.22.4, and all 13 browser tests passed (1.1 minutes) with Chrome Headless Shell 161.0.8219.4.
