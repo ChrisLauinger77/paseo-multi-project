@@ -75,30 +75,39 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
     });
   let creation: CreationSnapshot | undefined;
   try {
-    const coordinator = await workspace.agents.create({
-      onEvent: (snapshot) => {
-        creation = snapshot;
-      },
-      config: agentConfig,
-      title: deriveTitle(input.task),
-      attachments: attachments.map((file) => ({ type: "uploaded_file" as const, ...file })),
-      images: files
-        .filter((file) => isVisionImage(file.mimeType))
-        .map((file) => ({ data: file.bytes.toString("base64"), mimeType: file.mimeType })),
-      idempotencyKey: `multi-project:${input.id}:coordinator`,
-      labels: {
-        [TASK_LABEL]: "true",
-        [PLUGIN_LABEL]: "true",
-        [INPUT_LABEL]: JSON.stringify(input),
-      },
-      prompt: buildOrchestrationPrompt({
-        task: input.task,
-        projects: input.projects,
-        isolation: input.isolation,
-        worktreeBase: input.worktreeBase,
-        agent: input.config,
-        attachments,
-      }),
+    const createCoordinator = (runId?: string) =>
+      workspace.agents.create({
+        onEvent: (snapshot) => {
+          creation = snapshot;
+        },
+        config: agentConfig,
+        title: deriveTitle(input.task),
+        attachments: attachments.map((file) => ({ type: "uploaded_file" as const, ...file })),
+        images: files
+          .filter((file) => isVisionImage(file.mimeType))
+          .map((file) => ({ data: file.bytes.toString("base64"), mimeType: file.mimeType })),
+        idempotencyKey: `multi-project:${input.id}:coordinator`,
+        labels: {
+          [TASK_LABEL]: "true",
+          [PLUGIN_LABEL]: "true",
+          [INPUT_LABEL]: JSON.stringify(input),
+        },
+        prompt: buildOrchestrationPrompt({
+          task: input.task,
+          projects: input.projects,
+          isolation: input.isolation,
+          worktreeBase: input.worktreeBase,
+          agent: input.config,
+          attachments,
+          runId,
+        }),
+      });
+    const coordinator = await createCoordinator(input.id).catch((error: unknown) => {
+      // Replaying a pre-naming Worktree launch requires its original prompt and key.
+      if (input.isolation !== "worktree" || !String(error).includes("agent_request_key_conflict"))
+        throw error;
+      creation = undefined;
+      return createCoordinator();
     });
     return { agentId: coordinator.id, workspaceId: workspace.id };
   } catch (error) {

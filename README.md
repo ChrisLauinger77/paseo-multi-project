@@ -57,7 +57,7 @@ Use **Choose project context** in settings to edit provider options that come fr
 
 ### Worktree base
 
-With Worktree isolation, each worker gets a new branch in its own checkout. **Worktree base** chooses where that branch starts:
+With Worktree isolation, each worker gets a new branch in its own checkout. The coordinator names the workspace and branch after the task. The branch includes a short suffix so repeated tasks get separate branches. **Worktree base** chooses where that branch starts:
 
 - **Default branch** (the initial setting) uses the repository's default branch, usually the remote's, whatever is checked out in the project.
 - **Current branch** uses the local branch checked out in each project's root directory when the coordinator prepares the task. Unpushed commits are included; uncommitted changes are not. A project without a checked-out branch (detached HEAD) is reported as failed and the others continue. So is one whose branch name Paseo cannot use exactly: names ending in `/HEAD` or in whitespace such as a non-breaking space.
