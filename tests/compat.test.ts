@@ -23,7 +23,6 @@ import { archiveTask } from "../server/archive";
 import { launchTask } from "../server/tasks";
 import { createTaskForm } from "../client/form";
 import { sortProjects } from "../shared/projects";
-import { buildOrchestrationPrompt } from "../shared/prompt";
 import { archiveEmptyWorkspaces } from "../server/workspace-cleanup";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 
@@ -464,7 +463,7 @@ test("starts worktrees from the current local branch, including unpushed commits
       isolation: "worktree",
     });
     expect(JSON.stringify(await discover(other.agentId))).not.toContain("currentBranch");
-    async function worktreeHead(options: object) {
+    async function createWorktree(options: { baseBranch?: string | null; branchName?: string }) {
       const created = await tools.invoke("create_workspace", {
         projectId: target!.projectId,
         path: root,
@@ -475,18 +474,26 @@ test("starts worktrees from the current local branch, including unpushed commits
       expect(created.isError).not.toBe(true);
       const { workspaceId } = created.structuredContent as { workspaceId: string };
       const workspace = (await f.paseo.workspaces.ref(workspaceId).refresh())!;
-      return git(workspace.workspaceDirectory, "rev-parse", "HEAD");
+      return workspace.workspaceDirectory;
     }
-    expect(await worktreeHead({ baseBranch, branchName: "update-projects-ec36defca468-1" })).toBe(
-      unpushed,
-    );
-    expect(await worktreeHead({})).toBe(git(root, "rev-parse", "main"));
+    const first = await createWorktree({
+      baseBranch,
+      branchName: "update-projects-ec36defca468-1",
+    });
+    expect(git(first, "rev-parse", "HEAD")).toBe(unpushed);
+    git(first, "commit", "--allow-empty", "-m", "Worker changes");
+    const followUp = await createWorktree({
+      baseBranch,
+      branchName: "update-projects-ec36defca468-1-2",
+    });
+    expect(git(followUp, "rev-parse", "HEAD")).toBe(unpushed);
+    expect(git(await createWorktree({}), "rev-parse", "HEAD")).toBe(git(root, "rev-parse", "main"));
   } finally {
     await f.close();
   }
 }, 60000);
 
-test("names worker worktrees and gives repeated tasks separate branches from the default base", async () => {
+test("names worker worktrees and starts follow-ups and repeated tasks from the default base", async () => {
   const f = await fixture(true);
   try {
     const task = "Fix login redirects";
@@ -505,11 +512,17 @@ test("names worker worktrees and gives repeated tasks separate branches from the
     expect(prompt).toContain("Set branchName");
     expect(prompt).toContain("-ec36defca468-1");
     expect(prompt).toContain("-ec36defca468-2");
+    expect(prompt).toContain("For every additional create_workspace call for the same target");
+    expect(prompt).toContain("-2 for the second call, -3 for the third");
+    expect(prompt).toContain("including calls that returned an error");
+    expect(prompt).toContain("keep counting across follow-up requests");
+    expect(prompt).toContain("Paseo gives an existing branch precedence over the selected base");
     expect(await f.launch(input)).toEqual(first);
     const second = await f.launch({ ...input, id: "5b0c1f1e-6a53-4d0b-9a49-0f6f6c2f7d11" });
     const paths = [];
     for (const [run, branchName] of [
       [first, "fix-login-redirects-ec36defca468-1"],
+      [first, "fix-login-redirects-ec36defca468-1-2"],
       [second, "fix-login-redirects-0f6f6c2f7d11-1"],
     ] as const) {
       const tools = await f.tools(run.agentId);
@@ -539,7 +552,7 @@ test("names worker worktrees and gives repeated tasks separate branches from the
       git(workspace.workspaceDirectory, "commit", "--allow-empty", "-m", "Worker changes");
       paths.push(workspace.workspaceDirectory);
     }
-    expect(new Set(paths).size).toBe(2);
+    expect(new Set(paths).size).toBe(3);
   } finally {
     await f.close();
   }
@@ -552,8 +565,27 @@ test("resumes a Worktree launch created before worker workspace naming", async (
       ...f.request,
       isolation: "worktree",
       worktreeBase: "current",
+      task: "Update the selected projects",
     });
     const target = input.projects[0]!;
+    // Recorded from v0.5.0. Only the test daemon's registered project IDs and paths vary.
+    const prompt = readFileSync(
+      new URL("./fixtures/worktree-coordinator-v0.5.0.txt", import.meta.url),
+      "utf8",
+    )
+      .trimEnd()
+      .replace("{{SELECTED_TARGETS}}", () =>
+        JSON.stringify(
+          input.projects.map((project) => ({
+            projectId: project.projectId,
+            name: project.projectCustomName || project.projectDisplayName,
+            rootPath: project.projectRootPath,
+            kind: project.projectKind,
+          })),
+          null,
+          2,
+        ),
+      );
     const workspace = await f.paseo.workspaces.create({
       source: { kind: "directory", path: target.projectRootPath, projectId: target.projectId },
       title: input.task,
@@ -570,13 +602,7 @@ test("resumes a Worktree launch created before worker workspace naming", async (
         [PLUGIN_LABEL]: "true",
         [INPUT_LABEL]: JSON.stringify(input),
       },
-      prompt: buildOrchestrationPrompt({
-        task: input.task,
-        projects: input.projects,
-        isolation: input.isolation,
-        worktreeBase: input.worktreeBase,
-        agent: input.config,
-      }),
+      prompt,
     });
     expect(await f.launch(input)).toEqual({ agentId: coordinator.id, workspaceId: workspace.id });
     expect((await f.paseo.agents.list()).entries.map(({ agent }) => agent.id)).toEqual([

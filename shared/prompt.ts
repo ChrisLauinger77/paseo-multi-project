@@ -44,7 +44,8 @@ export function buildOrchestrationPrompt(input: {
     ...(worktreeRunSuffix
       ? [
           'In every Worktree create_workspace call, set title to a short summary of the work in that project. Set branchName to a task-specific slug of at most 32 characters followed by the target\'s exact branchSuffix. Use lowercase ASCII letters and digits separated by single hyphens for the slug. Summarize the task in these names and omit secrets, paths, and other private details. For example, use title "Fix login redirects" and branchName "fix-login-redirects-0123456789ab-1" for a target with branchSuffix "-0123456789ab-1".',
-          "Reuse the workspace title for its worker agent. When retrying creation of a worker, reuse its verified workspaceId if the worktree already exists. If a replacement worktree is needed, append a fresh numeric suffix to branchName and keep the selected base.",
+          "For every additional create_workspace call for the same target, append an incrementing attempt suffix to branchName: -2 for the second call, -3 for the third, and so on. Count every call, including calls that returned an error, and keep counting across follow-up requests. Use a branchName that has never been sent for this target. Paseo gives an existing branch precedence over the selected base when its name is reused. Keep the selected base on every call.",
+          "Reuse the workspace title for its worker agent. If you only need to retry starting the agent in an existing worktree, reuse its verified workspaceId.",
         ]
       : []),
     "3. Call create_agent once per successfully prepared project, passing the returned workspaceId, a short project-specific title, the worker configuration below, and an initialPrompt containing the user's task verbatim plus that project's scope. Ask each worker to inspect its repository instructions, implement and validate the task, and report changes, checks, and any failure or required user action.",
