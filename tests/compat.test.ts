@@ -27,6 +27,9 @@ import { sortProjects } from "../shared/projects";
 import { archiveEmptyWorkspaces } from "../server/workspace-cleanup";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 
+const TEST_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
 function readyForm(request: TaskLaunch, task: string) {
   const form = createTaskForm();
   form.setTask(task);
@@ -874,6 +877,124 @@ test("names the coordinator and its workspace after the first line of the task",
   }
 }, 60000);
 
+test("No project sends task data only to the coordinator even when workspace naming is configured", async () => {
+  const f = await fixture(false, undefined, { projectOptions: true });
+  try {
+    const { entries } = await f.paseo.providers.waitForReady();
+    expect(entries.filter((entry) => entry.enabled).map((entry) => entry.provider)).toEqual([
+      "codex",
+    ]);
+    await f.paseo.config.patch({
+      metadataGeneration: { providers: [{ provider: "codex", model: f.request.config.model }] },
+    });
+    const attachment = attachmentSchema.parse(
+      await f.rpc("attachments.upload", {
+        fileName: "requirements.txt",
+        mimeType: "text/plain",
+        data: "eA==",
+      }),
+    );
+    const request: TaskLaunch = {
+      ...f.request,
+      coordinatorProject: NO_PROJECT,
+      attachments: [attachment],
+    };
+    const launchCount = f.launches.length;
+    const coordinator = await f.launch(request);
+    const prompt = await deadline(f.firstPrompt.promise, "coordinator prompt");
+    expect(JSON.stringify(prompt)).toContain(request.task);
+    expect(JSON.stringify(prompt)).toContain(attachment.fileName);
+    // Naming is scheduled asynchronously by the stock daemon.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(f.launches.slice(launchCount).map(({ context }) => context?.agentId)).toEqual([
+      coordinator.agentId,
+    ]);
+    expect(f.prompts).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("No project refuses to send the prompt when the daemon does not report a managed directory", async () => {
+  const f = await fixture();
+  try {
+    const paseo = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        async create(input: Parameters<typeof f.paseo.workspaces.create>[0]) {
+          const workspace = await f.paseo.workspaces.create(input);
+          return {
+            ...workspace,
+            current: () => ({ ...workspace.current()!, workspaceDirectory: "" }),
+          };
+        },
+      },
+    };
+    await expect(
+      launchTask(
+        { ...f.request, coordinatorProject: NO_PROJECT },
+        paseo,
+        new AttachmentStore(f.attachmentDirectory),
+      ),
+    ).rejects.toThrow("Paseo did not return a managed directory");
+    expect(f.prompts).toEqual([]);
+    expect((await f.paseo.workspaces.list()).entries).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("No project delivers the prompt once when the send response is lost", async () => {
+  const f = await fixture(false, undefined, { projectOptions: true });
+  try {
+    const image = attachmentSchema.parse(
+      await f.rpc("attachments.upload", {
+        fileName: "reference.png",
+        mimeType: "image/png",
+        data: TEST_PNG,
+      }),
+    );
+    const request: TaskLaunch = {
+      ...f.request,
+      coordinatorProject: NO_PROJECT,
+      attachments: [image],
+    };
+    const paseo = {
+      ...f.paseo,
+      agents: {
+        ...f.paseo.agents,
+        ref(id: string) {
+          const agent = f.paseo.agents.ref(id);
+          return {
+            ...agent,
+            async send(...args: Parameters<typeof agent.send>) {
+              await agent.send(...args);
+              throw new Error("Prompt response lost");
+            },
+          };
+        },
+      },
+    };
+    await expect(
+      launchTask(request, paseo, new AttachmentStore(f.attachmentDirectory)),
+    ).rejects.toThrow("Prompt response lost");
+    const prompt = await deadline(f.firstPrompt.promise, "coordinator prompt");
+    expect(prompt).toEqual(
+      expect.arrayContaining([{ type: "image", data: TEST_PNG, mimeType: "image/png" }]),
+    );
+    const retried = await f.launch(request);
+    expect(retried.agentId).toBe(request.id);
+    expect((await f.paseo.workspaces.list()).entries.map(({ id }) => id)).toEqual([
+      retried.workspaceId,
+    ]);
+    expect(f.launches.map(({ context }) => context?.agentId)).toEqual([retried.agentId]);
+    expect(f.prompts).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
 test.each(["workspace", "coordinator"])(
   "resumes a launch whose %s was created before workspaces had titles",
   async (stage) => {
@@ -1199,8 +1320,7 @@ test.each([
       const hostPath = path.join(f.root, "requirements.md");
       await writeFile(hostPath, content);
       const text = attachmentSchema.parse(await f.rpc("attachments.import", { path: hostPath }));
-      const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+      const png = TEST_PNG;
       const image = attachmentSchema.parse(
         await f.rpc("attachments.upload", {
           fileName: "reference.png",

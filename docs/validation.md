@@ -1,5 +1,11 @@
 # Validation
 
+## No project prompt delivery and Refresh review follow-up — 2027-01-01
+
+The regression tests reproduced the extra naming session and failed Refresh with fake providers. The fixture now disables every built-in provider without a test adapter. With workspace naming configured, a No project launch starts one coordinator model session. The tests also verify that the task is withheld when the managed directory is missing, a lost send reply delivers the prompt and inline image only once, and Refresh unblocks Start task after a failed provider-options request. The lost-startup-reply test still verifies recovery after workspace archival.
+
+On Linux x64 with Node 22.24.0 and npm 10.9.9, formatting, typecheck, lint, and the package dry run passed. All 59 unit tests, 45 compatibility tests, and 14 browser tests passed on stock Paseo 0.23.3 with Chrome Headless Shell 161.0.8219.4.
+
 ## No project coordinator — v0.7.0 — 2027-01-01
 
 The manifest enforces Paseo `>=0.23.3` for the daemon and the client app. This is the first stable release that enables projectless workspaces on the server plugin connection. Isolated stock Paseo 0.15.4 and 0.23.2 daemons rejected the v0.7.0 package at load time. Paseo 0.23.2 already advertises the app feature. An isolated probe on 0.23.2 reproduced a refused server plugin creation that left a managed workspace visible to the app. [Paseo server plugin fix](https://github.com/getpaseo/paseo/pull/14087)

@@ -17,7 +17,7 @@ Read [docs/architecture.md](docs/architecture.md) for the execution flow and [do
 
 Keep task state in Paseo agent records. Never manipulate daemon persistence files, grant permissions, or modify the main daemon from tests. Compatibility tests use an isolated stock npm server and explicit test provider adapters. No real provider credentials are needed for those tests; do not add auth gates.
 
-Preserve the daemon-owned workspace and coordinator keys for project-backed launches. A No project launch uses one daemon-owned workspace creation key with an initial coordinator whose agent ID is the launch ID. Reuse an unchanged launch request after an ambiguous failure. Workers use stock agent-scoped `create_agent`, parent links and finish notifications; the coordinator yields after dispatch instead of polling or using provider-native subagents. Worktree failures must not fall back to Local.
+Preserve the daemon-owned workspace and coordinator keys for project-backed launches. A No project launch creates its workspace and initial coordinator under one daemon-owned key, then sends the task using the launch ID as the daemon message ID. Keep the prompt and attachments out of workspace creation because Paseo uses that payload for automatic naming. Reuse an unchanged launch request after an ambiguous failure. Workers use stock agent-scoped `create_agent`, parent links and finish notifications; the coordinator yields after dispatch instead of polling or using provider-native subagents. Worktree failures must not fall back to Local.
 
 Use agent APIs for task archival; project files and managed worktrees must survive. Keep the coordinator available after partial worker failures so users can retry. Keeping workers detaches direct children while preserving their subagent trees.
 
@@ -37,7 +37,7 @@ The README's Paseo badge shows the support history across plugin releases. Keep 
 
 Run npm run typecheck and npm run lint after changes, focused tests for changed behavior, and npm run format before commits. Use npm scripts for formatting/linting. Keep stock daemon integration tests sequential. Browser tests must use a real isolated daemon and browser. Do not install or enable the plugin on a user's normal daemon without permission.
 
-CI uses the Node 22 version pinned in `.github/workflows/ci.yml` (see README.md). `npm test` runs unit and compatibility tests; browser tests run separately with `npm run test:browser`. Use `npm run test:compat` for RPC, tool, lifecycle or packaging changes and `npm run test:browser` for UI changes. `npm run test:real` is an explicit opt-in smoke that uses normal Codex credentials and paid provider usage; it is excluded from the default suite and CI.
+CI uses the Node 22 version pinned in `.github/workflows/ci.yml` (see README.md). `npm test` runs unit and compatibility tests; browser tests run separately with `npm run test:browser`. Use `npm run test:compat` for RPC, tool, lifecycle or packaging changes and `npm run test:browser` for UI changes. Enable only providers backed by fixture adapters in stock compatibility and browser tests. `npm run test:real` is an explicit opt-in smoke that uses normal Codex credentials and paid provider usage; it is excluded from the default suite and CI.
 
 ## Commits and pull requests
 

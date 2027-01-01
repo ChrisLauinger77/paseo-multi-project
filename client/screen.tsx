@@ -216,7 +216,7 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
   function refresh() {
     void catalog.refetch();
     void tasks.refetch();
-    if (featureConfig && cwd) void features.refetch();
+    if (featureConfig && cwd !== null) void features.refetch();
     setWatchVersion((v) => v + 1);
   }
   function selectProvider(id: string) {

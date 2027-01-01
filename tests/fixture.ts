@@ -10,6 +10,7 @@ import type {
 import { DaemonClient } from "../node_modules/@getpaseo/server/dist/server/server/test-utils/daemon-client.js";
 import { createPaseoApi } from "@getpaseo/client";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
+import { BUILTIN_PROVIDER_IDS } from "@getpaseo/protocol/provider-manifest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readFileSync } from "node:fs";
@@ -52,6 +53,7 @@ export async function fixture(
   const notifications: string[] = [];
   const rejectedOptions: string[] = [];
   const firstPrompt = deferred<AgentPromptInput>();
+  const prompts: AgentPromptInput[] = [];
   const sessionFailures = { remaining: 0 };
   const attachmentDirectory = path.join(root, "plugin-attachments");
   function recordNotification(prompt: unknown) {
@@ -72,6 +74,7 @@ export async function fixture(
   const inner = createTestAgentClient("codex", {
     supportsMcpServers: true,
     onStartTurn: (prompt) => {
+      prompts.push(prompt);
       firstPrompt.resolve(prompt);
       recordNotification(prompt);
     },
@@ -168,13 +171,21 @@ export async function fixture(
   const previousAttachmentDirectory = process.env.PASEO_MULTI_PROJECT_DATA_DIR;
   process.env.PASEO_MULTI_PROJECT_DATA_DIR = attachmentDirectory;
   try {
+    const agentClients = {
+      codex: provider,
+      ...(additionalProviders && { claude: createTestAgentClient("claude") }),
+    };
     daemon = await createTestPaseoDaemon({
       daemonVersion: PASEO_VERSION,
       paseoHomeRoot: path.join(root, "home"),
-      agentClients: {
-        codex: provider,
-        ...(additionalProviders && { claude: createTestAgentClient("claude") }),
-      },
+      agentClients,
+      // Supplying adapters overrides matching providers. Disable all other built-ins explicitly.
+      providerOverrides: Object.fromEntries(
+        BUILTIN_PROVIDER_IDS.filter((id) => !Object.hasOwn(agentClients, id)).map((id) => [
+          id,
+          { enabled: false },
+        ]),
+      ),
       mcpEnabled: true,
       webUi: {
         enabled: true,
@@ -275,6 +286,7 @@ export async function fixture(
       root,
       attachmentDirectory,
       firstPrompt,
+      prompts,
       sessionFailures,
       daemon,
       driver,

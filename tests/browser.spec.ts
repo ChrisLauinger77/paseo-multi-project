@@ -744,7 +744,7 @@ test("stock browser starts the coordinator in the configured project", async ({ 
   }
 });
 
-test("stock browser saves No project and reopens its coordinator from Recent tasks", async ({
+test("stock browser saves No project, refreshes provider options, and reopens its coordinator", async ({
   page,
 }) => {
   const f = await fixture();
@@ -755,6 +755,43 @@ test("stock browser saves No project and reopens its coordinator from Recent tas
     const settingsUrl = `${origin}/settings/hosts/${serverId}/plugins/paseo-multi-project/agent-defaults`;
     const taskUrl = `${origin}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`;
     const [target] = f.request.projects;
+    let featureRequests = 0;
+    let failedRequest: string | undefined;
+    await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (
+            message?.type === "plugin.rpc.invoke.request" &&
+            message.method === featuresRpc.name
+          ) {
+            expect(featuresRpc.input.parse(message.input).cwd).toBeUndefined();
+            if (++featureRequests === 1) failedRequest = message.requestId;
+          }
+        }
+        server.send(data);
+      });
+      server.onMessage((data) => {
+        if (failedRequest && data.toString().startsWith("{")) {
+          const envelope = JSON.parse(data.toString());
+          const message = findRpc(envelope);
+          if (
+            message?.type === "plugin.rpc.invoke.response" &&
+            message.payload.requestId === failedRequest
+          ) {
+            Object.assign(message, {
+              type: "rpc_error",
+              payload: { requestId: failedRequest, error: "Provider options request failed" },
+            });
+            failedRequest = undefined;
+            route.send(JSON.stringify(envelope));
+            return;
+          }
+        }
+        route.send(data);
+      });
+    });
     await configureBrowserHost(page, serverId, endpoint);
     await openPluginScreen(page, settingsUrl, "multi-project-agent-defaults");
     const coordinator = page.getByRole("combobox", { name: "Coordinator project", exact: true });
@@ -776,7 +813,13 @@ test("stock browser saves No project and reopens its coordinator from Recent tas
     await expect(page.getByRole("combobox", { name: "Isolation", exact: true })).toHaveValue(
       "local",
     );
-    await page.getByTestId("multi-project-launch").click();
+    const launch = page.getByTestId("multi-project-launch");
+    await expect(page.getByRole("alert")).toContainText("Provider options request failed");
+    await expect(launch).toBeDisabled();
+    await page.getByTestId("multi-project-refresh").click();
+    await expect(launch).toBeEnabled();
+    expect(featureRequests).toBeGreaterThan(1);
+    await launch.click();
     await expect(page).not.toHaveURL(taskUrl);
     const opened = new URL(page.url()).pathname;
     const [{ agent, project }] = (await f.paseo.agents.list()).entries;

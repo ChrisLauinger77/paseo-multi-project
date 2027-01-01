@@ -98,14 +98,16 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   if (!home) {
     // One daemon receipt covers both resources. A standalone agent request can fail at its
     // directory check before replaying creation progress once the workspace is archived.
-    // An empty agent cwd lets Paseo use the directory it allocates.
+    // Keep prompt data out of workspace creation, where Paseo uses it for automatic naming.
+    const { prompt, attachments, images, ...agent } = coordinatorOptions(input.id);
     let creation: CreationSnapshot | undefined;
+    let workspaceId: string;
     try {
       const workspace = await paseo.workspaces.create({
         source: { kind: "managed_directory" },
         title,
         idempotencyKey: workspaceKey,
-        agent: { ...coordinatorOptions(input.id), cwd: "", agentId: input.id },
+        agent: { ...agent, cwd: "", agentId: input.id },
         onEvent: (snapshot) => {
           creation = snapshot;
         },
@@ -113,7 +115,7 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
       if (!isProjectlessDirectory(workspace.current())) {
         throw new Error("Paseo did not return a managed directory for the No project coordinator.");
       }
-      return { workspaceId: workspace.id, agentId: input.id };
+      workspaceId = workspace.id;
     } catch (error) {
       const workspace = creation?.workspace ?? null;
       if (!isDefiniteAgentFailure(creation) || !isProjectlessDirectory(workspace)) throw error;
@@ -123,6 +125,9 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
         await archiveFailedProjectlessWorkspace(workspace, paseo),
       );
     }
+    // A replay uses the same daemon message receipt if the send already succeeded.
+    await paseo.agents.ref(input.id).send(prompt, { messageId: input.id, attachments, images });
+    return { workspaceId, agentId: input.id };
   }
 
   const context = {
