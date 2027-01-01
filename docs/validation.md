@@ -1,5 +1,11 @@
 # Validation
 
+## Release v0.7.1 preflight — 2027-01-01
+
+On Linux x64 with Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint, and the format check passed. All 59 unit tests, 47 compatibility tests, and 15 browser tests passed on stock Paseo 0.23.3. The integration suites used isolated daemons with only test providers enabled. The opt-in real-provider smoke and native-device testing were outside this run.
+
+The package dry run contained 38 files, including the manifest, both runtime entries, all imported local modules, the listing overview, and both declared assets. The stock daemon loaded the packed source without development dependencies. The declared screenshot matches the current default task form and uses sample data. `npm audit --omit=dev` reported zero vulnerabilities. The Paseo requirement is unchanged from v0.7.0.
+
 ## No project workspace cleanup and saved archive default — 2027-01-01
 
 Optional cleanup now includes the coordinator's own No project workspace when its folder is empty. The compatibility test verifies that the workspace stays with cleanup off, that a folder with files is kept and reported, and that an empty one is archived while an unrelated No project workspace and a managed worktree remain. The browser tests save the new default in Agent defaults, check that it preselects the archive dialog, and change the choice there without changing the saved default. They also verify that a settings update does not change an open dialog and that Archive waits for a delayed settings response. The compatibility test confirms that the empty managed folder is removed from disk. A file written just before archival verifies that a folder left behind by Paseo is reported with its path. The preserved managed worktree hosts a worker of the archived task, so it is a cleanup candidate.

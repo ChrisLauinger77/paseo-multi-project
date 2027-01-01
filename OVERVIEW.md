@@ -10,7 +10,7 @@ The plugin needs registered projects and an available provider with Paseo tools 
 
 | Plugin release | Paseo requirement  |
 | -------------- | ------------------ |
-| v0.7.0         | `>=0.23.3`         |
+| v0.7.0–v0.7.1  | `>=0.23.3`         |
 | v0.1.7–v0.6.0  | `>=0.15.0`         |
 | v0.1.6         | `>=0.15.0 <0.17.0` |
 | v0.1.0–v0.1.5  | `>=0.15.4 <0.16.0` |
