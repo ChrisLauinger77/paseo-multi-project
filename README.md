@@ -45,7 +45,7 @@ Connected desktop, web and mobile clients receive the client contribution from t
 
 ### Alternative: install from Git
 
-Once v0.7.0 is tagged, you can install it directly from Git:
+Install v0.7.0 directly from Git:
 
 ```sh
 paseo plugin install git:ChrisLauinger77/paseo-multi-project --ref v0.7.0

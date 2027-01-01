@@ -1,5 +1,13 @@
 # Validation
 
+## Release v0.7.0 preflight — 2027-01-01
+
+On Linux x64 with Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint, and the format check passed. All 59 unit tests, 46 compatibility tests, and 14 browser tests passed on stock Paseo 0.23.3 with Chrome Headless Shell 161.0.8219.4. The integration suites used isolated daemons with only test providers enabled. The opt-in real-provider smoke and native-device testing were outside this run.
+
+The package dry run contained 38 files, including the manifest, both runtime entries, all 28 imported local modules, the listing overview, and both declared assets. The stock daemon loaded the packed source without development dependencies. The declared screenshot matches the current default task form and uses sample data. `npm audit --omit=dev` reported zero vulnerabilities. The full install reported 19 findings in the development dependency tree.
+
+The manifest requires Paseo `>=0.23.3` for the daemon and connected app. Earlier compatibility checks below record the rejection of the v0.7.0 package on stock 0.15.4 and 0.23.2.
+
 ## No project replay after coordinator recovery — 2027-01-01
 
 The regression reproduced `agent_request_outcome_unknown` when an unchanged launch was replayed after the coordinator recovered. On that response, the plugin now returns the same coordinator while it is idle or running. The test verifies that Paseo attempts to deliver the original prompt only once and that an archived coordinator is excluded. Four focused compatibility tests passed on stock Paseo 0.23.3, covering this case and the lost send and startup replies.
