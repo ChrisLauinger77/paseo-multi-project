@@ -23,13 +23,15 @@ Use agent APIs for task archival; project files and managed worktrees must survi
 
 Optional workspace cleanup must stay off by default and use public workspace APIs only for verified non-managed Local workspaces used by the task. Skip workspaces with active agents, terminals, services or setup. Report cleanup failures separately from successful task archival.
 
+Failed No project launches may archive only the managed directory returned for that attempt's workspace key, after a confirmed agent-stage failure with no registered agent. Skip archival if the workspace identity or directory cannot be verified or if any agent, including an archived one, remains. An uncertain outcome keeps the identity and workspace.
+
 Attachment bytes stay in the plugin-owned store, outside repositories and coordinator labels. Preserve integrity validation before creation, task-scoped tool delivery on session open/resume, and the documented retention policy. Tests must use a temporary attachment directory.
 
 Paseo packages are pinned development dependencies; the stock host compiles and loads the distributed source without the plugin's development `node_modules`. Keep stock-package internal imports confined to `tests/`. Tests take the Paseo version from `PASEO_VERSION` in `tests/fixture.ts`, which reads the `@getpaseo/server` pin; never hardcode it. When changing the Paseo baseline, check the manifest minimum, dependency pins, test version assertions/configuration and documentation together.
 
-The manifest's `requirements.paseo` declares only a minimum (`>=X.Y.0`, at the start of a minor series); never add an upper bound. Raise the minimum only when the plugin starts relying on an API or behavior that older Paseo releases lack, and verify the new minimum series. When a new Paseo minor or beta release appears, run typecheck, lint, compatibility and browser tests against it in a separate installation and record the result in `docs/validation.md`; fix incompatibilities in a plugin release instead of capping the range. README and overview list tested versions separately from the minimum.
+The manifest's `requirements.paseo` declares only a minimum (`>=X.Y.Z`); never add an upper bound. Use the start of a minor series unless a required API or behavior first shipped in a later patch. Raise the minimum only when the plugin needs that API or behavior, and verify the exact new minimum. When a new Paseo minor or beta release appears, run typecheck, lint, compatibility and browser tests against it in a separate installation and record the result in `docs/validation.md`; fix incompatibilities in a plugin release instead of capping the range. README and overview list tested versions separately from the minimum.
 
-The README's Paseo badge shows only the manifest's current minimum (**>=0.15**). Update the badge together with the manifest whenever the minimum is raised.
+The README's Paseo badge shows the support history across plugin releases. Keep the per-release requirements in the README synchronized with the corresponding manifests.
 
 ## Checks
 

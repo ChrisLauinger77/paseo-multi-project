@@ -8,6 +8,7 @@ import {
   attachmentSchema,
   INPUT_LABEL,
   MAX_ATTACHMENT_BYTES,
+  NO_PROJECT,
   launchRpc,
   launchSchema,
   prepareRpc,
@@ -35,57 +36,77 @@ function readyForm(request: TaskLaunch, task: string) {
   return form;
 }
 
-test("cleans a definite startup failure and retries unchanged input with a fresh identity", async () => {
-  const f = await fixture();
-  try {
-    f.sessionFailures.remaining = 1;
-    const form = readyForm(f.request, "FAIL_COORDINATOR_START");
-    const requests: TaskLaunch[] = [];
-    const replies: TaskLaunchResult[] = [];
-    const client = {
-      prepare: async () => prepareRpc.output.parse(await f.rpc(prepareRpc.name, {})),
-      launch: async (input: TaskLaunch) => {
-        requests.push(input);
-        const reply = launchRpc.output.parse(await f.rpc(launchRpc.name, input));
-        replies.push(reply);
-        return reply;
-      },
-    };
-    expect(await form.submit(client)).toBeNull();
-    expect(form.getState().error).toContain("Test provider rejected coordinator startup");
-    const failed = replies[0]!;
-    expect(failed).toMatchObject({ retryWithNewIdentity: true });
-    expect(await f.paseo.workspaces.ref(failed.workspaceId).refresh()).toBeNull();
-    expect(
-      (
-        await f.paseo.agents.list({
-          filter: { includeArchived: true, includeInternal: true },
-          includeBackground: true,
-        })
-      ).entries,
-    ).toEqual([]);
-    await access(path.join(f.request.projects[0]!.projectRootPath, ".git"));
-    // If the failure reply was lost, an old-identity replay must still tell the client
-    // to reset, despite the daemon returning the completed, now-archived workspace.
-    const replay = launchRpc.output.parse(await f.rpc(launchRpc.name, requests[0]!));
-    expect(replay).toMatchObject({ retryWithNewIdentity: true, workspaceId: failed.workspaceId });
-    expect(await f.paseo.workspaces.ref(failed.workspaceId).refresh()).toBeNull();
-    const retried = await form.submit(client);
-    expect(retried).not.toBeNull();
-    expect(requests[1]!.id).not.toBe(requests[0]!.id);
-    expect(retried!.workspaceId).not.toBe(failed.workspaceId);
-    expect(await f.paseo.workspaces.ref(retried!.workspaceId).refresh()).not.toBeNull();
-    expect((await f.tools(retried!.agentId)).names()).toContain(DISCOVERY_TOOL);
-  } finally {
-    await f.close();
-  }
-}, 60000);
-
-test.each(["completed", "missing", "outcome unknown"])(
-  "keeps context and the creation identity after an ambiguous coordinator response, progress=%s",
-  async (progress) => {
+test.each([null, NO_PROJECT] as const)(
+  "cleans a definite startup failure and retries unchanged input with a fresh identity (%s)",
+  async (placement) => {
     const f = await fixture();
     try {
+      f.sessionFailures.remaining = 1;
+      const form = readyForm(f.request, "FAIL_COORDINATOR_START");
+      form.setSavedCoordinatorProject(placement);
+      const requests: TaskLaunch[] = [];
+      const replies: TaskLaunchResult[] = [];
+      const client = {
+        prepare: async () => prepareRpc.output.parse(await f.rpc(prepareRpc.name, {})),
+        launch: async (input: TaskLaunch) => {
+          requests.push(input);
+          const reply = launchRpc.output.parse(await f.rpc(launchRpc.name, input));
+          replies.push(reply);
+          return reply;
+        },
+      };
+      expect(await form.submit(client)).toBeNull();
+      expect(form.getState().error).toContain("Test provider rejected coordinator startup");
+      const failed = replies[0]!;
+      expect(failed).toMatchObject({ retryWithNewIdentity: true });
+      expect(await f.paseo.workspaces.ref(failed.workspaceId).refresh()).toBeNull();
+      expect(
+        (
+          await f.paseo.agents.list({
+            filter: { includeArchived: true, includeInternal: true },
+            includeBackground: true,
+          })
+        ).entries,
+      ).toEqual([]);
+      await access(path.join(f.request.projects[0]!.projectRootPath, ".git"));
+      if (placement === NO_PROJECT) {
+        // Archival removed the managed directory. Paseo can reject a replay before it emits
+        // agent-stage progress, so a replay without the original failure reply cannot reset it.
+        await expect(f.rpc(launchRpc.name, requests[0]!)).rejects.toThrow();
+      } else {
+        const replay = launchRpc.output.parse(await f.rpc(launchRpc.name, requests[0]!));
+        expect(replay).toMatchObject({
+          retryWithNewIdentity: true,
+          workspaceId: failed.workspaceId,
+        });
+      }
+      expect(await f.paseo.workspaces.ref(failed.workspaceId).refresh()).toBeNull();
+      const retried = await form.submit(client);
+      expect(retried).not.toBeNull();
+      expect(requests[1]!.id).not.toBe(requests[0]!.id);
+      expect(retried!.workspaceId).not.toBe(failed.workspaceId);
+      expect(await f.paseo.workspaces.ref(retried!.workspaceId).refresh()).not.toBeNull();
+      expect((await f.tools(retried!.agentId)).names()).toContain(DISCOVERY_TOOL);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+);
+
+test.each([
+  ["completed", undefined],
+  ["missing", undefined],
+  ["outcome unknown", undefined],
+  ["completed", NO_PROJECT],
+  ["missing", NO_PROJECT],
+  ["outcome unknown", NO_PROJECT],
+] as const)(
+  "keeps context and identity after an ambiguous coordinator response, progress=%s placement=%s",
+  async (progress, coordinatorProject) => {
+    const f = await fixture();
+    try {
+      const request = { ...f.request, coordinatorProject };
       let workspaceId: string | undefined;
       const interrupted = {
         ...f.paseo,
@@ -124,10 +145,10 @@ test.each(["completed", "missing", "outcome unknown"])(
         },
       };
       await expect(
-        launchTask(f.request, interrupted, new AttachmentStore(f.attachmentDirectory)),
+        launchTask(request, interrupted, new AttachmentStore(f.attachmentDirectory)),
       ).rejects.toThrow("Response lost");
       expect(await f.paseo.workspaces.ref(workspaceId!).refresh()).not.toBeNull();
-      const retried = await f.launch();
+      const retried = await f.launch(request);
       expect(retried.workspaceId).toBe(workspaceId);
       expect((await f.paseo.agents.list()).entries.map((entry) => entry.agent.id)).toEqual([
         retried.agentId,
@@ -151,6 +172,33 @@ test("requires no agents of any kind when cleaning failed-launch context", async
       await archiveEmptyWorkspaces(new Set([workspace.id]), f.paseo, { requireNoAgents: true }),
     ).toEqual([]);
     expect(await workspace.refresh()).not.toBeNull();
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("keeps a failed No project workspace containing an archived agent", async () => {
+  const f = await fixture();
+  try {
+    const request = {
+      ...f.request,
+      coordinatorProject: NO_PROJECT,
+      task: "FAIL_COORDINATOR_START",
+    };
+    const workspace = await f.paseo.workspaces.create({
+      source: { kind: "managed_directory" },
+      title: request.task,
+      idempotencyKey: `multi-project:${request.id}:context`,
+    });
+    const archived = await workspace.agents.create({ config: { provider: "codex/gpt-5.4-mini" } });
+    await archived.archive();
+    const unrelated = await f.paseo.workspaces.create({ source: { kind: "managed_directory" } });
+    f.sessionFailures.remaining = 1;
+    const failure = launchRpc.output.parse(await f.rpc(launchRpc.name, request));
+    expect(failure).toMatchObject({ workspaceId: workspace.id, retryWithNewIdentity: true });
+    expect(await workspace.refresh()).not.toBeNull();
+    expect(await unrelated.refresh()).not.toBeNull();
+    expect((await archived.refresh())?.agent.archivedAt).toEqual(expect.any(String));
   } finally {
     await f.close();
   }
@@ -703,6 +751,81 @@ test("creates one coordinator when the setting loads between a lost response and
   }
 }, 60000);
 
+test("keeps the No project choice on retry and gives the next task its own workspace", async () => {
+  const f = await fixture();
+  try {
+    const form = readyForm(f.request, "Projectless coordinator");
+    form.setIsolation("worktree");
+    form.setSavedCoordinatorProject(NO_PROJECT);
+    const requests: TaskLaunch[] = [];
+    const client = {
+      prepare: async () => prepareRpc.output.parse(await f.rpc(prepareRpc.name, {})),
+      launch: async (input: TaskLaunch) => {
+        requests.push(input);
+        const reply = await f.launch(input);
+        if (requests.length === 1) throw new Error("Response lost");
+        return reply;
+      },
+    };
+    expect(await form.submit(client)).toBeNull();
+    form.setSavedCoordinatorProject(f.request.projects[0]!);
+    expect(form.getState()).toMatchObject({
+      coordinatorProject: NO_PROJECT,
+      coordinatorSettingChanged: true,
+    });
+    const coordinator = (await form.submit(client))!;
+    expect(requests[1]).toEqual(requests[0]);
+    const workspace = (await f.paseo.workspaces.ref(coordinator.workspaceId).refresh())!;
+    expect(workspace).toMatchObject({
+      projectId: null,
+      workspaceKind: "directory",
+      workspaceDirectory: expect.any(String),
+    });
+    expect(path.relative(f.daemon.paseoHome, workspace.workspaceDirectory)).toMatch(
+      /^workspaces[/\\]/,
+    );
+    await access(workspace.workspaceDirectory);
+    const agent = (await f.paseo.agents.ref(coordinator.agentId).refresh())!.agent;
+    expect(agent.cwd).toBe(workspace.workspaceDirectory);
+    expect(agent.workspaceId).toBe(workspace.id);
+    expect((await f.paseo.agents.list()).entries.map(({ agent }) => agent.id)).toEqual([
+      coordinator.agentId,
+    ]);
+
+    const target = f.request.projects[0]!;
+    const tools = await f.tools(coordinator.agentId);
+    const provisioned = await tools.invoke("create_workspace", {
+      projectId: target.projectId,
+      path: target.projectRootPath,
+      isolation: "worktree",
+    });
+    expect(provisioned.isError).not.toBe(true);
+    const { workspaceId: workerWorkspaceId } = provisioned.structuredContent as {
+      workspaceId: string;
+    };
+    const workerWorkspace = await f.paseo.workspaces.ref(workerWorkspaceId).refresh();
+    expect(workerWorkspace).toMatchObject({
+      projectId: target.projectId,
+      project: { checkout: { isPaseoOwnedWorktree: true } },
+    });
+
+    form.setSavedCoordinatorProject(NO_PROJECT);
+    const next = (await form.submit(client))!;
+    expect(next.workspaceId).not.toBe(workspace.id);
+    const nextWorkspace = await f.paseo.workspaces.ref(next.workspaceId).refresh();
+    expect(nextWorkspace?.projectId).toBeNull();
+    expect(nextWorkspace?.workspaceDirectory).not.toBe(workspace.workspaceDirectory);
+    await f.rpc(archiveRpc.name, {
+      agentId: coordinator.agentId,
+      archiveWorkers: true,
+      archiveEmptyWorkspaces: true,
+    });
+    expect(await f.paseo.workspaces.ref(workspace.id).refresh()).not.toBeNull();
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
 test("names the coordinator and its workspace after the first line of the task", async () => {
   const f = await fixture();
   try {
@@ -1029,9 +1152,14 @@ test("keeps the coordinator available after a partial worker archive failure, th
   }
 }, 60000);
 
-test.each([false, true])(
-  "uploads and imports attachments, sends image input, and shares durable file paths with workers native=%s",
-  async (native) => {
+test.each([
+  [false, undefined],
+  [true, undefined],
+  [false, NO_PROJECT],
+  [true, NO_PROJECT],
+] as const)(
+  "uploads and imports attachments and shares durable file paths with workers native=%s placement=%s",
+  async (native, coordinatorProject) => {
     const f = await fixture(native);
     try {
       const content = "Shared requirements: update both selected projects.\n";
@@ -1057,8 +1185,9 @@ test.each([false, true])(
           (file) => file.id,
         ),
       ).toEqual(attachments.map((file) => file.id));
-      const coordinator = await f.launch({ ...f.request, attachments });
-      expect(await f.launch({ ...f.request, attachments })).toEqual(coordinator);
+      const request = { ...f.request, attachments, coordinatorProject };
+      const coordinator = await f.launch(request);
+      expect(await f.launch(request)).toEqual(coordinator);
       const prompt = await f.firstPrompt.promise;
       expect(prompt).toEqual(
         expect.arrayContaining([{ type: "image", data: png, mimeType: "image/png" }]),
@@ -1080,6 +1209,12 @@ test.each([false, true])(
       expect(JSON.parse(agent.labels[INPUT_LABEL]!).attachments).toEqual(attachments);
       expect(agent.labels[INPUT_LABEL]).not.toContain(png);
       const expectedFiles = files.map(({ bytes: _bytes, ...file }) => file);
+      if (coordinatorProject === NO_PROJECT) {
+        const reopened = await f.paseo.agents.ref(coordinator.agentId).reload();
+        expect(reopened).toMatchObject({ agent: { id: coordinator.agentId }, project: null });
+        expect(f.resumedAgentIds).toContain(coordinator.agentId);
+        expect((await f.tools(coordinator.agentId)).names()).toContain(DISCOVERY_TOOL);
+      }
       for (const project of f.request.projects) {
         const workspace = await f.paseo.workspaces.create({
           source: {
@@ -1101,6 +1236,14 @@ test.each([false, true])(
           attachments: expectedFiles,
         });
         expect(await readFile(expectedFiles[0]!.path, "utf8")).toBe(content);
+        if (coordinatorProject === NO_PROJECT) {
+          expect((await worker.reload())?.agent.id).toBe(worker.id);
+          expect(f.resumedAgentIds).toContain(worker.id);
+          const reopenedTools = await f.tools(worker.id);
+          expect((await reopenedTools.invoke(ATTACHMENTS_TOOL, {})).structuredContent).toEqual({
+            attachments: expectedFiles,
+          });
+        }
       }
       const ordinary = await f.plainAgent();
       expect((await f.tools(ordinary.id)).names()).not.toContain(ATTACHMENTS_TOOL);
@@ -1179,7 +1322,15 @@ test("rejects bad or missing attachments before starting an agent", async () => 
         attachments: [{ ...file, id: "2512d7de-1da4-4b5c-8477-d778a0ee84ce" }],
       }),
     ).rejects.toThrow("Cannot read attachment");
+    await expect(
+      f.launch({
+        ...f.request,
+        coordinatorProject: NO_PROJECT,
+        attachments: [{ ...file, fileName: "changed.txt" }],
+      }),
+    ).rejects.toThrow("Cannot read attachment");
     expect((await f.paseo.agents.list()).entries).toEqual([]);
+    expect((await f.paseo.workspaces.list()).entries).toEqual([]);
   } finally {
     await f.close();
   }

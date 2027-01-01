@@ -6,6 +6,7 @@ import { Loading, SettingsAction, SettingsSection } from "@getpaseo/plugin/clien
 import { useQuery } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
 import {
+  NO_PROJECT,
   projectSchema,
   providersRpc,
   type TaskAgentConfig,
@@ -60,7 +61,9 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
     queryFn: async () => sortProjects((await paseo.projects.list()).projects),
     retry: false,
   });
-  const coordinator = settings.status === "ready" ? settings.values.coordinatorProject : undefined;
+  const coordinatorChoice =
+    settings.status === "ready" ? settings.values.coordinatorProject : undefined;
+  const coordinator = coordinatorChoice === NO_PROJECT ? undefined : coordinatorChoice;
   const coordinatorIssue =
     coordinator && projects.data ? coordinatorProjectError(coordinator, projects.data) : null;
   const refetchProjects = projects.refetch;
@@ -171,6 +174,7 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
 
   const coordinatorOptions = [
     { value: "", label: "First selected project" },
+    { value: NO_PROJECT, label: "No project" },
     ...(coordinatorIssue
       ? [{ value: OUTDATED_PROJECT, label: `${projectName(coordinator!)} (unavailable)` }]
       : []),
@@ -179,10 +183,16 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
   function saveCoordinator(value: string) {
     if (settings.status !== "ready") return;
     const { coordinatorProject: _previous, ...values } = settings.values;
-    const selected = projects.data?.find((item) => item.projectId === value);
+    const selected =
+      value === NO_PROJECT ? NO_PROJECT : projects.data?.find((item) => item.projectId === value);
     if (value && !selected) return;
     void settings.save(
-      { ...values, ...(selected && { coordinatorProject: projectSchema.parse(selected) }) },
+      {
+        ...values,
+        ...(selected && {
+          coordinatorProject: selected === NO_PROJECT ? selected : projectSchema.parse(selected),
+        }),
+      },
       settings.revision,
     );
   }
@@ -213,13 +223,19 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
         <CompactSelect
           theme={theme}
           label="Coordinator project"
-          value={coordinatorIssue ? OUTDATED_PROJECT : (coordinator?.projectId ?? "")}
+          value={
+            coordinatorIssue
+              ? OUTDATED_PROJECT
+              : coordinatorChoice === NO_PROJECT
+                ? NO_PROJECT
+                : (coordinator?.projectId ?? "")
+          }
           options={coordinatorOptions}
           disabled={saving || Boolean(draft) || projects.isPending}
           onValueChange={saveCoordinator}
         />
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-          The coordinator starts here without making it a task target. It always runs Local.
+          No project gives each task a separate Paseo-managed directory.
         </Text>
         {coordinatorIssue ? (
           <Text accessibilityRole="alert" style={errorStyle}>

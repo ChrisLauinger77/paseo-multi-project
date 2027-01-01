@@ -31,7 +31,7 @@ function request(labels: Record<string, string>): PluginSessionOpenRequest {
   return payload;
 }
 const hook = sessionOpenHook(new AttachmentStore("/tmp/paseo-session-hook-unused"));
-const refresh = vi.fn(async (): Promise<{ agent: { labels: Record<string, string> } }> => ({
+const refresh = vi.fn(async (): Promise<{ agent: { labels: Record<string, string> } } | null> => ({
   agent: { labels },
 }));
 const paseo = { agents: { ref: vi.fn(() => ({ refresh })) } };
@@ -130,6 +130,13 @@ it("continues without tools when parent refresh throws", async () => {
   expect(warning).toHaveBeenCalledExactlyOnceWith(
     "Multi-project session agent-id: parent lookup failed",
   );
+});
+it("continues without tools when the parent is missing", async () => {
+  refresh.mockResolvedValueOnce(null);
+  expect(
+    await hook({ request: request({ "paseo.parent-agent-id": "missing" }) }, { paseo }),
+  ).toBeUndefined();
+  expect(paseo.agents.ref).toHaveBeenCalledWith("missing");
 });
 it("ignores parents that are not plugin coordinators", async () => {
   refresh.mockResolvedValueOnce({ agent: { labels: {} } });

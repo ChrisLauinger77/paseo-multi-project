@@ -1,5 +1,21 @@
 # Validation
 
+## No project coordinator — v0.7.0 — 2027-01-01
+
+The manifest enforces Paseo `>=0.23.3` for the daemon and the client app. This is the first stable release that enables projectless workspaces on the server plugin connection. Isolated stock Paseo 0.15.4 and 0.23.2 daemons rejected the v0.7.0 package at load time. Paseo 0.23.2 already advertises the app feature. An isolated probe on 0.23.2 reproduced a refused server plugin creation that left a managed workspace visible to the app. [Paseo server plugin fix](https://github.com/getpaseo/paseo/pull/14087)
+
+On Linux x64 with Node 22.24.0 and npm 10.9.9, formatting, typecheck, lint, and the format check passed. All 59 unit tests, 42 compatibility tests, and 14 browser tests passed on stock Paseo 0.23.3 with Chrome Headless Shell 161.0.8219.4. The standalone compatibility run also passed. The package dry run contained 38 files, and the stock daemon loaded the packed source without development dependencies. The declared screenshot shows the default task form with sample data.
+
+The integration tests verify separate managed directories, placement in the daemon-provided directory, unchanged retries after a lost response and a settings change, and Worktree creation in a selected worker project. They check attachment validation before workspace creation, attachment delivery over MCP and native tools on session open and resume, definite startup failure cleanup, preserved workspace and identity after uncertain failures, and preservation of managed workspaces that contain archived agents or belong to an archived task. The unit tests cover missing and throwing parent lookups. The browser test saves No project, launches a task, and reopens its coordinator from Recent tasks.
+
+After archival removes a managed directory, an attempt whose definite failure reply was lost can be rejected before the daemon emits agent-stage progress. The plugin preserves the original identity in that case. The tests use isolated daemons and deterministic providers. The opt-in real-provider smoke and native-device tests did not run.
+
+## Paseo 0.23.3 minimum for v0.7.0 — 2027-01-01
+
+Plugin v0.7.0 requires `>=0.23.3`. This is the first stable Paseo release with the [server plugin fix for No project workspaces](https://github.com/getpaseo/paseo/pull/14087). The stock manifest validator rejects 0.23.2 and accepts 0.23.3 for both the daemon and the connected app. The README lists the requirements from earlier release tags.
+
+On Linux x64 with Node 22.24.0 and npm 10.9.9, formatting, typecheck, lint, and the format check passed. All 58 unit tests, 34 compatibility tests and 13 browser tests passed on stock Paseo 0.23.3 with Chrome Headless Shell 161.0.8219.4. The standalone compatibility run passed as well and included loading the packed plugin without development dependencies. A separate stock Paseo 0.23.2 daemon rejected the packed plugin with the new minimum.
+
 ## Paseo 0.23.2 compatibility — 2026-12-30
 
 The [PR #89 CI run](https://github.com/ChrisLauinger77/paseo-multi-project/actions/runs/52734365391/job/163211602747) opened Agent defaults in both layouts but timed out checking the old URL. The browser test now accepts either settings route for the fixture's exact host and plugin. Both desktop and compact tests also passed on 0.22.4, including the checks that going back preserves the task draft.

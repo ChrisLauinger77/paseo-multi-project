@@ -9,6 +9,7 @@ import type {
 } from "../node_modules/@getpaseo/server/dist/server/server/agent/agent-sdk-types.js";
 import { DaemonClient } from "../node_modules/@getpaseo/server/dist/server/server/test-utils/daemon-client.js";
 import { createPaseoApi } from "@getpaseo/client";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readFileSync } from "node:fs";
@@ -47,6 +48,7 @@ export async function fixture(
   const releaseSteer = deferred();
   const bothDelivered = deferred();
   const launches: Array<{ config: AgentSessionConfig; context?: AgentLaunchContext }> = [];
+  const resumedAgentIds: string[] = [];
   const notifications: string[] = [];
   const rejectedOptions: string[] = [];
   const firstPrompt = deferred<AgentPromptInput>();
@@ -133,6 +135,16 @@ export async function fixture(
       return inner.createSession(config, context, options);
     },
     async resumeSession(handle, config, context, options) {
+      if (context?.agentId) {
+        resumedAgentIds.push(context.agentId);
+        const previous = launches.findLast((launch) => launch.context?.agentId === context.agentId);
+        if (previous) {
+          launches.push({
+            config: { ...previous.config, ...config, mcpServers: config?.mcpServers },
+            context,
+          });
+        }
+      }
       return inner.resumeSession(handle, config, context, options);
     },
     isAvailable: () => inner.isAvailable(),
@@ -182,6 +194,7 @@ export async function fixture(
     driver = new DaemonClient({
       url: `ws://127.0.0.1:${daemon.port}/ws`,
       appVersion: PASEO_VERSION,
+      capabilities: { [CLIENT_CAPS.projectlessWorkspaces]: true },
     });
     await driver.connect();
     const plugin = (await driver.listPlugins()).find((p) => p.id === "paseo-multi-project");
@@ -272,6 +285,7 @@ export async function fixture(
       rpc,
       tools,
       launches,
+      resumedAgentIds,
       rejectedOptions,
       notifications,
       workers,

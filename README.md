@@ -12,7 +12,15 @@ This is a standalone plugin. It requires no Paseo fork or upstream PR #5014. The
 
 ## Requirements
 
-- Requires Paseo daemon and connected app **0.15 or newer** (`>=0.15.0`). CI currently tests the plugin against Paseo 0.23.2. Newer Paseo releases are accepted without a plugin update. Please report incompatibilities.
+The installed plugin release determines the requirement for both the Paseo daemon and the connected app.
+
+| Plugin release | Paseo requirement |
+| -------------- | ----------------- |
+| v0.7.0         | `>=0.23.3`        |
+| v0.1.0–v0.6.0  | `>=0.15.0`        |
+
+CI tests v0.7.0 against stock Paseo 0.23.3. Its manifest also accepts newer Paseo releases.
+
 - An enabled, available coding-agent provider with Paseo tool delivery enabled. Both MCP and native delivery are exercised by automated compatibility tests.
 - Existing registered projects on one host. Worktree isolation requires all selected projects to be Git repositories.
 
@@ -35,10 +43,10 @@ Connected desktop, web and mobile clients receive the client contribution from t
 
 ### Alternative: install from Git
 
-To install a specific release directly from Git:
+Once v0.7.0 is tagged, you can install it directly from Git:
 
 ```sh
-paseo plugin install git:ChrisLauinger77/paseo-multi-project --ref v0.6.0
+paseo plugin install git:ChrisLauinger77/paseo-multi-project --ref v0.7.0
 ```
 
 The initial `--ref` selects the installed tag; it does not permanently pin all future update checks. Review the proposed revision before applying an update. Use Paseo's plugin update controls rather than replacing managed files.
@@ -53,7 +61,7 @@ The initial `--ref` selects the installed tag; it does not permanently pin all f
 
 To save your usual settings, select the settings button at the top right of the task screen, or open **Settings → Plugins** and the settings for **Multi-project tasks**, and choose a provider under **Agent defaults**. Save one model and set of agent options per provider, or remove that provider's saved configuration. **Default isolation** sets whether new tasks start with Local or Worktree; it is Local until you change it, and tasks with a non-Git project always use Local. **Default worktree base** sets the [Worktree base](#worktree-base) for new tasks. **Coordinator project** sets where the coordinator starts, see [below](#coordinator-project). Selecting a provider in a new task copies its saved settings into the form, where you can adjust them for that task. Each Paseo host stores its own defaults and shares them with connected clients. The settings survive reloads and updates and are deleted when you remove the plugin installation.
 
-Use **Choose project context** in settings to edit provider options that come from a project. The task form checks these options where the coordinator starts: in the configured coordinator project, else in the first selected project. If any are unavailable there, **Remove unavailable options** drops them from that task. Changing a parent option also clears choices it hides. **Reset agent options** restores the provider's saved settings in the form.
+Use **Choose project context** in settings to edit provider options that come from a project. The task form checks options in the coordinator's selected project, or in the daemon user's home for **No project**, before Paseo creates the managed directory. If any options are unavailable in that context, **Remove unavailable options** drops them from that task. Changing a parent option also clears choices it hides. **Reset agent options** restores the provider's saved settings in the form.
 
 ### Worktree base
 
@@ -64,17 +72,16 @@ With Worktree isolation, each worker gets a new branch in its own checkout. The 
 
 ### Coordinator project
 
-The coordinator starts in the first selected project unless you choose a **Coordinator project** under **Agent defaults**. Use this to give it a neutral home, such as an empty project. It can be any registered project on the host, including a non-Git directory.
-
-- The project gets a worker only if you also select it for the task, and it does not affect whether Worktree is available.
-- The coordinator always runs Local there.
-- If the project is removed from Paseo, or its path or kind changes, the form shows an error and blocks the launch. Choose the project again, or choose **First selected project** to clear the setting.
-- The form shows the configured project above **Start task**. If the setting changes after a failed attempt, an unchanged retry keeps the project of that attempt until you select **Use the current setting**.
+- **First selected project** is the default.
+- **No project** gives each task its own Paseo-managed directory. Paseo groups these coordinators under **No project**.
+- You can choose any registered project on the host, including a non-Git directory. If its registration is removed or its path or kind changes, choose a location again before launching.
+- Workers run in the task's selected projects using the chosen Local or Worktree isolation. A registered coordinator project gets a worker only if you also select it as a target.
+- The form shows the configured location above **Start task**. An unchanged retry keeps the location of that attempt until you select **Use the current setting**.
 - If the saved settings cannot be loaded, a new launch is blocked until they load or you select **Start the coordinator in the first selected project** for this form.
 
 ### Attachments
 
-Use **Attach files** on desktop/web, or drop/paste files into the form. **Add host file** copies a file by its absolute path on the daemon host and is available on every platform. Paseo 0.15.4 exposes no native file picker to plugins, so iOS/Android use host-file import. Each task accepts up to 8 files, 5 MiB per file and 20 MiB total. Uploads and unresolved attachment errors block Start task; remove a file or dismiss an error to continue without it.
+Use **Attach files** on desktop/web, or drop/paste files into the form. **Add host file** copies a file by its absolute path on the daemon host and is available on every platform, including iOS and Android. Each task accepts up to 8 files, 5 MiB per file and 20 MiB total. Uploads and unresolved attachment errors block Start task; remove a file or dismiss an error to continue without it.
 
 The coordinator receives every attachment, with PNG/JPEG/GIF/WebP also sent as image input. Each project worker also receives a task-scoped `multi_project_task_attachments` lookup tool automatically. Its instructions include the same file names, types and absolute host paths, and tell it to read/view those files. Workers use their provider's normal file/image tools and permissions. File contents are reference data. They do not replace the fixed orchestration instructions.
 
@@ -84,11 +91,11 @@ Select **Archive…** on a card under Recent tasks to archive its coordinator. C
 
 Optionally enable **Archive empty Local workspaces** in that dialog to also remove the task's empty Local workspace entries from the active workspace list. It is off by default. Cleanup runs after agent archival and skips workspaces with active agents, terminals, services or setup, including workers you chose to keep. Managed worktrees and workspaces whose checkout ownership cannot be verified are kept; project files are preserved. Only workspaces used by the archived task are considered. If cleanup fails, the task remains archived and the plugin shows a separate message; use Paseo's workspace menu to retry cleanup.
 
-Use this plugin action for the worker choice. Paseo 0.15.4 does not expose a plugin hook before its built-in Archive action, so the plugin cannot add the confirmation to that menu.
-
 The coordinator uses Paseo tools to prepare targets and start children; it does not change repositories itself. Worktree failures stay failures. Permission requests remain pending user actions in Paseo; the plugin never grants them. The coordinator's final answer is the consolidated result in its ordinary chat.
 
-A failed launch keeps the input and attachment references and shows an error. After a failed attempt, an unchanged retry reuses the daemon's creation identities while the form remains open, unless the daemon confirms coordinator creation failed before registering an agent. For that definite failure, the plugin attempts to archive the context workspace using the same Local workspace safety guards, requiring no agents at all (including archived agents), terminals, running services or setup; the next submit gets fresh creation identities. Skipped or failed cleanup can leave a Local workspace entry, which you can inspect in Paseo's workspace menu. Ambiguous failures keep the workspace and retry identities. If you reload after an ambiguous failure, check Recent tasks before starting again: an already-created coordinator may be there.
+A failed launch keeps the input and attachment references and shows an error. An unchanged retry reuses the daemon's creation identities while the form remains open. A confirmed coordinator startup failure before agent registration permits a fresh identity. The plugin attempts to archive that launch's verified context workspace only if it has no agents (including archived agents), terminals, running services or setup.
+
+An uncertain failure preserves the workspace and retry identity. Check **Recent tasks** for a coordinator that may already exist, and look under **No project** in Paseo for any managed directory left by the attempt. If you lost the response to a definite failure, retrying that attempt can report a missing managed directory after successful cleanup. Check **Recent tasks** and the workspace history before starting a fresh task. Use Paseo's workspace menu to inspect or archive a directory left after skipped or failed cleanup.
 
 ## Existing fork users
 

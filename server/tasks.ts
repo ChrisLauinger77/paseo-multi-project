@@ -1,5 +1,6 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
+import { homedir } from "node:os";
 type PaseoApi = PluginHandlerContext["paseo"];
 type PaseoAgent = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];
 import {
@@ -8,13 +9,18 @@ import {
   INPUT_LABEL,
   DISCOVERY_TOOL,
   ATTACHMENTS_TOOL,
+  NO_PROJECT,
   launchSchema,
   type TaskLaunch,
 } from "../shared/contracts";
 import { buildOrchestrationPrompt } from "../shared/prompt";
 import { AttachmentStore, isVisionImage } from "./attachments";
 import { listProjects, validateCoordinatorProject, validateTargets } from "./projects";
-import { archiveEmptyWorkspaces } from "./workspace-cleanup";
+import {
+  archiveEmptyWorkspaces,
+  archiveFailedProjectlessWorkspace,
+  isProjectlessDirectory,
+} from "./workspace-cleanup";
 
 export function deriveTitle(task: string) {
   return task.trim().split(/\r?\n/)[0]!.replace(/\s+/g, " ").slice(0, 60);
@@ -24,9 +30,14 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   const input = launchSchema.parse(raw);
   const registered = await listProjects(paseo);
   const targets = validateTargets(input.projects, registered, input.isolation);
-  const home = input.coordinatorProject
-    ? validateCoordinatorProject(input.coordinatorProject, registered)
-    : targets[0]!;
+  const selected = input.coordinatorProject;
+  const home =
+    selected === NO_PROJECT
+      ? null
+      : selected
+        ? validateCoordinatorProject(selected, registered)
+        : targets[0]!;
+  const cwd = home?.projectRootPath ?? homedir();
   const { config } = await paseo.config.get();
   if (config.mcp.enabled === false || !config.mcp.injectIntoAgents)
     throw new Error(
@@ -43,7 +54,7 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
     ].some((t) => policy?.disabledTools?.includes(t))
   )
     throw new Error("The selected provider's tool policy disables a required multi-project tool.");
-  const snapshot = await paseo.providers.waitForReady({ cwd: home.projectRootPath });
+  const snapshot = await paseo.providers.waitForReady({ cwd });
   const provider = snapshot.entries.find((p) => p.provider === input.config.provider);
   if (!provider?.enabled || provider.status !== "ready")
     throw new Error(provider?.error || "The selected provider is not ready on this host.");
@@ -55,14 +66,16 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   };
   const features = await paseo.providers.listFeatures({
     ...agentConfig,
-    cwd: home.projectRootPath,
+    cwd,
   });
   if (features.error) throw new Error(features.error);
   const files = await store.resolve(input.attachments || []);
   const attachments = files.map(({ bytes: _bytes, ...file }) => file);
   // Both operations use daemon-owned idempotency; a lost RPC response can be retried unchanged.
   const context = {
-    source: { kind: "directory" as const, path: home.projectRootPath, projectId: home.projectId },
+    source: home
+      ? { kind: "directory" as const, path: home.projectRootPath, projectId: home.projectId }
+      : { kind: "managed_directory" as const },
     idempotencyKey: `multi-project:${input.id}:context`,
   };
   const workspace = await paseo.workspaces
@@ -70,9 +83,13 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
     .catch((error: unknown) => {
       // Plugin versions before 0.3.0 sent no title. The daemon rejects a different payload for a
       // used key before creating anything, so repeat their request to resume that launch.
-      if (!String(error).includes("workspace_request_key_conflict")) throw error;
+      if (!home || !String(error).includes("workspace_request_key_conflict")) throw error;
       return paseo.workspaces.create(context);
     });
+  const projectlessWorkspace = home ? null : workspace.current();
+  if (!home && !isProjectlessDirectory(projectlessWorkspace)) {
+    throw new Error("Paseo did not return a managed directory for the No project coordinator.");
+  }
   let creation: CreationSnapshot | undefined;
   try {
     const createCoordinator = (runId?: string) =>
@@ -104,7 +121,11 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
       });
     const coordinator = await createCoordinator(input.id).catch((error: unknown) => {
       // Replaying a pre-naming Worktree launch requires its original prompt and key.
-      if (input.isolation !== "worktree" || !String(error).includes("agent_request_key_conflict"))
+      if (
+        !home ||
+        input.isolation !== "worktree" ||
+        !String(error).includes("agent_request_key_conflict")
+      )
         throw error;
       creation = undefined;
       return createCoordinator();
@@ -120,9 +141,9 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
       creation.agent
     )
       throw error;
-    const cleanupErrors = await archiveEmptyWorkspaces(new Set([workspace.id]), paseo, {
-      requireNoAgents: true,
-    });
+    const cleanupErrors = projectlessWorkspace
+      ? await archiveFailedProjectlessWorkspace(projectlessWorkspace, paseo)
+      : await archiveEmptyWorkspaces(new Set([workspace.id]), paseo, { requireNoAgents: true });
     const message = error instanceof Error ? error.message : String(error);
     return {
       error: cleanupErrors.length

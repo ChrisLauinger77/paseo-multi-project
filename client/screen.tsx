@@ -5,7 +5,7 @@ import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Loading, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
-import { catalogRpc, launchRpc, prepareRpc, tasksRpc } from "../shared/contracts";
+import { catalogRpc, launchRpc, NO_PROJECT, prepareRpc, tasksRpc } from "../shared/contracts";
 import {
   catalogOptionError,
   initialAgentConfig,
@@ -66,7 +66,9 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
   const catalogIssue = catalog.isSuccess
     ? catalogOptionError(state.config, selectedProvider)
     : null;
-  const coordinator = state.coordinatorProject;
+  const choice = state.coordinatorProject;
+  const projectless = choice === NO_PROJECT;
+  const coordinator = projectless ? null : choice;
   const coordinatorIssue =
     coordinator && catalog.isSuccess ? coordinatorProjectError(coordinator, projects) : null;
   const refetchCatalog = catalog.refetch;
@@ -75,11 +77,13 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
     if (coordinatorIssue) void refetchCatalog();
   }, [coordinator, coordinatorIssue, refetchCatalog]);
   const coordinatorUnknown = coordinator === undefined;
-  // Check options where the coordinator will run, as the server does at launch.
+  // A projectless directory does not exist until launch. Use the same neutral context as preflight.
   const cwd =
     coordinatorUnknown || coordinatorIssue
       ? null
-      : ((coordinator ?? state.projects[0])?.projectRootPath ?? null);
+      : projectless && state.projects.length
+        ? undefined
+        : ((coordinator ?? state.projects[0])?.projectRootPath ?? null);
   const featureConfig = catalog.isSuccess && !catalogIssue ? state.config : null;
   const features = useAgentFeatures(featureConfig, cwd, form.setConfig);
   const unavailable = features.unavailable;
@@ -343,11 +347,15 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
           ) : null}
         </View>
       ) : null}
-      {coordinator || state.coordinatorSettingChanged ? (
+      {projectless || coordinator || state.coordinatorSettingChanged ? (
         <View style={styles.group} testID="multi-project-coordinator">
           {coordinatorIssue ? (
             <Text style={styles.error} accessibilityRole="alert">
               {coordinatorIssue}
+            </Text>
+          ) : projectless ? (
+            <Text style={styles.muted}>
+              The coordinator starts in a Paseo-managed directory with no project.
             </Text>
           ) : (
             <Text style={styles.muted}>
