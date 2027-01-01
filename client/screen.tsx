@@ -485,6 +485,9 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
           <ArchiveTask
             task={task}
             theme={theme}
+            defaultArchiveEmptyWorkspaces={
+              defaults.status === "ready" && defaults.values.archiveEmptyWorkspaces
+            }
             onArchived={(errors) => {
               setArchiveErrors(errors);
               void tasks.refetch();

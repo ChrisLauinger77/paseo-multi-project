@@ -49,7 +49,7 @@ describe("coordinator project", () => {
   });
   it("reads version 1 settings saved without the newer fields", () => {
     const old = { providers: { codex: { model: "test" } }, isolation: "worktree" };
-    const saved = { ...old, worktreeBase: "default" };
+    const saved = { ...old, worktreeBase: "default", archiveEmptyWorkspaces: false };
     expect(agentDefaults.version).toBe(1);
     expect(agentDefaults.schema.parse(old)).toEqual(saved);
     expect(agentDefaults.schema.parse({ ...saved, coordinatorProject: notes })).toEqual({

@@ -86,6 +86,8 @@ export async function archiveTask(input: TaskArchive, paseo: PaseoApi): Promise<
   // separately so the client cannot mistake an archived task for a failed task archive.
   return {
     ...result,
-    workspaceCleanupErrors: await archiveEmptyWorkspaces(workspaceIds, paseo),
+    workspaceCleanupErrors: await archiveEmptyWorkspaces(workspaceIds, paseo, {
+      projectlessDirectory: snapshot.cwd,
+    }),
   };
 }

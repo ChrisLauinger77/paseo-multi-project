@@ -851,12 +851,30 @@ test("keeps the No project choice on retry and gives the next task its own works
     const nextWorkspace = await f.paseo.workspaces.ref(next.workspaceId).refresh();
     expect(nextWorkspace?.projectId).toBeNull();
     expect(nextWorkspace?.workspaceDirectory).not.toBe(workspace.workspaceDirectory);
-    await f.rpc(archiveRpc.name, {
-      agentId: coordinator.agentId,
-      archiveWorkers: true,
-      archiveEmptyWorkspaces: true,
-    });
+    const archive = async (agentId: string, archiveEmptyWorkspaces: boolean) =>
+      archiveRpc.output.parse(
+        await f.rpc(archiveRpc.name, { agentId, archiveWorkers: true, archiveEmptyWorkspaces }),
+      );
+    // Off: the task is archived and its managed directory stays.
+    await archive(coordinator.agentId, false);
     expect(await f.paseo.workspaces.ref(workspace.id).refresh()).not.toBeNull();
+
+    // On: a directory with files stays, and the reason is reported.
+    const file = path.join(workspace.workspaceDirectory, "notes.md");
+    await writeFile(file, "Keep me");
+    expect((await archive(coordinator.agentId, true)).workspaceCleanupErrors).toEqual([
+      expect.stringContaining("its folder contains files"),
+    ]);
+    expect(await f.paseo.workspaces.ref(workspace.id).refresh()).not.toBeNull();
+    expect(await readFile(file, "utf8")).toBe("Keep me");
+
+    // On: an empty one is archived without touching other No project workspaces.
+    const unrelated = await f.paseo.workspaces.create({ source: { kind: "managed_directory" } });
+    expect((await archive(next.agentId, true)).workspaceCleanupErrors).toEqual([]);
+    expect(await f.paseo.workspaces.ref(next.workspaceId).refresh()).toBeNull();
+    expect(await unrelated.refresh()).not.toBeNull();
+    expect(await f.paseo.workspaces.ref(workspace.id).refresh()).not.toBeNull();
+    expect(await f.paseo.workspaces.ref(workerWorkspaceId).refresh()).not.toBeNull();
   } finally {
     await f.close();
   }

@@ -8,17 +8,21 @@ import { archiveRpc, type TaskSummary } from "../shared/contracts";
 export function ArchiveTask({
   task,
   theme,
+  defaultArchiveEmptyWorkspaces,
   onArchived,
 }: {
   task: TaskSummary;
   theme: PluginScreenProps["theme"];
+  defaultArchiveEmptyWorkspaces: boolean;
   onArchived(workspaceCleanupErrors: string[]): void;
 }) {
   const archive = useRpc(archiveRpc);
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [archiveEmptyWorkspaces, setArchiveEmptyWorkspaces] = useState(false);
+  // The saved default applies until the user decides for this archive.
+  const [cleanupChoice, setCleanupChoice] = useState<boolean | null>(null);
+  const archiveEmptyWorkspaces = cleanupChoice ?? defaultArchiveEmptyWorkspaces;
   const busy = useRef(false);
   const colors = theme.colors;
   const hasWorkers = task.workers.length > 0;
@@ -46,7 +50,7 @@ export function ArchiveTask({
         testID={`multi-project-archive-${task.id}`}
         onPress={() => {
           setError(null);
-          setArchiveEmptyWorkspaces(false);
+          setCleanupChoice(null);
           setOpen(true);
         }}
         style={{ alignSelf: "flex-start", paddingVertical: 8 }}
@@ -69,9 +73,9 @@ export function ArchiveTask({
           </Text>
           <SettingsSwitch
             label="Archive empty Local workspaces"
-            hint="Also hide this task's Local workspaces when they have no active agents, terminals or services. Shared workspaces and managed worktrees are kept."
+            hint="Also archive this task's Local workspaces and its No project workspace when they have no active agents, terminals or services. Workspaces in use, managed worktrees and No project folders with files are kept."
             value={archiveEmptyWorkspaces}
-            onValueChange={setArchiveEmptyWorkspaces}
+            onValueChange={setCleanupChoice}
             disabled={pending}
             testID="multi-project-archive-workspaces"
           />

@@ -16,6 +16,7 @@ export const agentDefaults = defineSettings({
     isolation: isolationSchema.default("local"),
     worktreeBase: worktreeBaseSchema.default("default"),
     coordinatorProject: coordinatorProjectSchema.optional(),
+    archiveEmptyWorkspaces: z.boolean().default(false),
   }),
 });
 

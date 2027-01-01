@@ -637,6 +637,14 @@ test("stock browser starts the coordinator in the configured project", async ({ 
     await defaultBase.selectOption("current");
     await expect.poll(async () => (await readValues()).worktreeBase).toBe("current");
 
+    const defaultCleanup = page
+      .getByTestId("multi-project-default-archive-workspaces")
+      .getByRole("switch");
+    await expect(defaultCleanup).not.toBeChecked();
+    await defaultCleanup.click();
+    await expect.poll(async () => (await readValues()).archiveEmptyWorkspaces).toBe(true);
+    await expect(defaultCleanup).toBeChecked();
+
     // Saving and removing provider defaults keeps the setting.
     await provider.selectOption("codex");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -653,6 +661,7 @@ test("stock browser starts the coordinator in the configured project", async ({ 
       providers: {},
       isolation: "worktree",
       worktreeBase: "current",
+      archiveEmptyWorkspaces: true,
       coordinatorProject: expect.objectContaining({
         projectId: notes.projectId,
         projectRootPath: notes.projectRootPath,
@@ -716,6 +725,7 @@ test("stock browser starts the coordinator in the configured project", async ({ 
         providers: {},
         isolation: "worktree",
         worktreeBase: "current",
+        archiveEmptyWorkspaces: true,
       });
     await expect(page.getByRole("alert")).toHaveCount(0);
     await page.goto(taskUrl);
@@ -1390,9 +1400,16 @@ for (const compact of [false, true]) {
       await page.getByTestId("multi-project-archive-cancel").click();
       await expect(task).toBeVisible();
       expect((await f.paseo.agents.ref(coordinator.id).refresh())!.agent.archivedAt).toBeNull();
+      // The saved default preselects the choice, which stays editable without changing the default.
+      await updateSavedDefaults(f, { archiveEmptyWorkspaces: true });
       await page.getByTestId(`multi-project-archive-${coordinator.id}`).click();
-      await expect(cleanup).not.toBeChecked();
+      await expect(cleanup).toBeChecked();
       await cleanup.click();
+      await expect(cleanup).not.toBeChecked();
+      await page.getByTestId("multi-project-archive-cancel").click();
+      expect((await readSavedDefaults(f)).values.archiveEmptyWorkspaces).toBe(true);
+      await page.getByTestId(`multi-project-archive-${coordinator.id}`).click();
+      await expect(cleanup).toBeChecked();
       archiveFailureAgentId = unrelated.id;
       await page.getByTestId("multi-project-archive-confirm").click();
       await expect(page.getByTestId("multi-project-archive-error")).toContainText(
