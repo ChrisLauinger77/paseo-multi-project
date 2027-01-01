@@ -851,12 +851,79 @@ test("keeps the No project choice on retry and gives the next task its own works
     const nextWorkspace = await f.paseo.workspaces.ref(next.workspaceId).refresh();
     expect(nextWorkspace?.projectId).toBeNull();
     expect(nextWorkspace?.workspaceDirectory).not.toBe(workspace.workspaceDirectory);
-    await f.rpc(archiveRpc.name, {
-      agentId: coordinator.agentId,
-      archiveWorkers: true,
-      archiveEmptyWorkspaces: true,
-    });
+    const archive = async (agentId: string, archiveEmptyWorkspaces: boolean) =>
+      archiveRpc.output.parse(
+        await f.rpc(archiveRpc.name, { agentId, archiveWorkers: true, archiveEmptyWorkspaces }),
+      );
+    // Off: the task is archived and its managed directory stays.
+    await archive(coordinator.agentId, false);
     expect(await f.paseo.workspaces.ref(workspace.id).refresh()).not.toBeNull();
+
+    // On: a directory with files stays, and the reason is reported.
+    const file = path.join(workspace.workspaceDirectory, "notes.md");
+    await writeFile(file, "Keep me");
+    expect((await archive(coordinator.agentId, true)).workspaceCleanupErrors).toEqual([
+      expect.stringContaining("its folder contains files"),
+    ]);
+    expect(await f.paseo.workspaces.ref(workspace.id).refresh()).not.toBeNull();
+    expect(await readFile(file, "utf8")).toBe("Keep me");
+
+    // On: an empty one is archived without touching other No project workspaces.
+    const unrelated = await f.paseo.workspaces.create({ source: { kind: "managed_directory" } });
+    // A worker in the managed worktree makes that worktree a cleanup candidate.
+    const worker = await f.paseo.workspaces.ref(workerWorkspaceId).agents.create({
+      config: { provider: "codex/gpt-5.4-mini" },
+      parent: next.agentId,
+    });
+    expect((await archive(next.agentId, true)).workspaceCleanupErrors).toEqual([]);
+    expect((await worker.refresh())!.agent.archivedAt).toEqual(expect.any(String));
+    expect(await f.paseo.workspaces.ref(next.workspaceId).refresh()).toBeNull();
+    await expect(access(nextWorkspace!.workspaceDirectory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await unrelated.refresh()).not.toBeNull();
+    expect(await f.paseo.workspaces.ref(workspace.id).refresh()).not.toBeNull();
+    expect(await f.paseo.workspaces.ref(workerWorkspaceId).refresh()).not.toBeNull();
+    await access(workerWorkspace!.workspaceDirectory);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
+test("reports a No project folder that Paseo leaves behind after archival", async () => {
+  const f = await fixture();
+  try {
+    const coordinator = await f.launch({ ...f.request, coordinatorProject: NO_PROJECT });
+    const directory = (await f.paseo.workspaces.ref(coordinator.workspaceId).refresh())!
+      .workspaceDirectory;
+    const file = path.join(directory, "late.txt");
+    // Write a file between the plugin's check and the real daemon archival.
+    const paseo = {
+      ...f.paseo,
+      workspaces: {
+        ...f.paseo.workspaces,
+        ref(input: Parameters<typeof f.paseo.workspaces.ref>[0]) {
+          const workspace = f.paseo.workspaces.ref(input);
+          return {
+            ...workspace,
+            archive: async () => {
+              await writeFile(file, "Late change");
+              return workspace.archive();
+            },
+          };
+        },
+      },
+    };
+    const result = await archiveTask(
+      { agentId: coordinator.agentId, archiveWorkers: true, archiveEmptyWorkspaces: true },
+      paseo,
+    );
+    expect(result.archivedAt).toEqual(expect.any(String));
+    expect(result.workspaceCleanupErrors).toEqual([
+      expect.stringContaining(`its folder remains at ${directory}`),
+    ]);
+    expect(await f.paseo.workspaces.ref(coordinator.workspaceId).refresh()).toBeNull();
+    expect(await readFile(file, "utf8")).toBe("Late change");
   } finally {
     await f.close();
   }

@@ -8,10 +8,14 @@ import { archiveRpc, type TaskSummary } from "../shared/contracts";
 export function ArchiveTask({
   task,
   theme,
+  settingsLoading,
+  defaultArchiveEmptyWorkspaces,
   onArchived,
 }: {
   task: TaskSummary;
   theme: PluginScreenProps["theme"];
+  settingsLoading: boolean;
+  defaultArchiveEmptyWorkspaces: boolean;
   onArchived(workspaceCleanupErrors: string[]): void;
 }) {
   const archive = useRpc(archiveRpc);
@@ -44,12 +48,15 @@ export function ArchiveTask({
         accessibilityRole="button"
         accessibilityLabel={`Archive ${task.title}`}
         testID={`multi-project-archive-${task.id}`}
+        // The dialog copies the saved default once, so wait until it is known.
+        disabled={settingsLoading}
         onPress={() => {
           setError(null);
-          setArchiveEmptyWorkspaces(false);
+          // Copy the default so a later settings update cannot change an open confirmation.
+          setArchiveEmptyWorkspaces(defaultArchiveEmptyWorkspaces);
           setOpen(true);
         }}
-        style={{ alignSelf: "flex-start", paddingVertical: 8 }}
+        style={{ alignSelf: "flex-start", paddingVertical: 8, opacity: settingsLoading ? 0.5 : 1 }}
       >
         <Text style={{ color: colors.accent }}>Archive…</Text>
       </Pressable>
@@ -69,7 +76,7 @@ export function ArchiveTask({
           </Text>
           <SettingsSwitch
             label="Archive empty Local workspaces"
-            hint="Also hide this task's Local workspaces when they have no active agents, terminals or services. Shared workspaces and managed worktrees are kept."
+            hint="Also archive this task's Local workspaces and its No project workspace when they have no active agents, terminals or services. Workspaces in use, managed worktrees and No project folders with files are kept."
             value={archiveEmptyWorkspaces}
             onValueChange={setArchiveEmptyWorkspaces}
             disabled={pending}

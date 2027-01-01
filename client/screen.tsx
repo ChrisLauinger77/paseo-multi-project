@@ -448,8 +448,8 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
       {archiveErrors.length ? (
         <View style={styles.group} testID="multi-project-workspace-cleanup-error">
           <Text style={styles.error} accessibilityRole="alert">
-            Task archived. Some empty workspaces could not be archived. Use Paseo's workspace menu
-            to retry. {archiveErrors.join(" ")}
+            Task archived. Workspace cleanup is incomplete. You can archive workspaces that are
+            still listed from Paseo's workspace menu. {archiveErrors.join(" ")}
           </Text>
           <Pressable accessibilityRole="button" onPress={() => setArchiveErrors([])}>
             <Text style={styles.link}>Dismiss</Text>
@@ -485,6 +485,10 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
           <ArchiveTask
             task={task}
             theme={theme}
+            settingsLoading={defaults.status === "loading"}
+            defaultArchiveEmptyWorkspaces={
+              defaults.status === "ready" && defaults.values.archiveEmptyWorkspaces
+            }
             onArchived={(errors) => {
               setArchiveErrors(errors);
               void tasks.refetch();

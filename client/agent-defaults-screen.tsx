@@ -2,7 +2,12 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { settingsRpc } from "@getpaseo/plugin";
 import { type PluginSurfaceProps, usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
-import { Loading, SettingsAction, SettingsSection } from "@getpaseo/plugin/client/ui";
+import {
+  Loading,
+  SettingsAction,
+  SettingsSection,
+  SettingsSwitch,
+} from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { agentDefaults } from "../shared/agent-defaults";
 import {
@@ -249,6 +254,16 @@ export function AgentDefaultsScreen({ theme, layout }: PluginSurfaceProps) {
             onPress={() => void projects.refetch()}
           />
         ) : null}
+        <SettingsSwitch
+          label="Archive empty Local workspaces by default"
+          hint="Sets the initial choice in the Archive task dialog. You can change it for each task."
+          value={settings.values.archiveEmptyWorkspaces}
+          disabled={saving || Boolean(draft)}
+          onValueChange={(archiveEmptyWorkspaces) =>
+            void settings.save({ ...settings.values, archiveEmptyWorkspaces }, settings.revision)
+          }
+          testID="multi-project-default-archive-workspaces"
+        />
         {config ? null : saveFailure}
         {catalog.isPending ? <Loading /> : null}
         {catalog.error ? (

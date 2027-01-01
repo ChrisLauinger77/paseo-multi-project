@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { listTaskAgents } from "./tasks";
 
@@ -16,6 +17,15 @@ export function isProjectlessDirectory(snapshot: Workspace | null): snapshot is 
   );
 }
 
+async function isEmptyDirectory(directory: string) {
+  try {
+    return (await readdir(directory)).length === 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+}
+
 export function archiveFailedProjectlessWorkspace(snapshot: Workspace, paseo: PaseoApi) {
   return archiveEmptyWorkspaces(new Set([snapshot.id]), paseo, {
     requireNoAgents: true,
@@ -26,9 +36,7 @@ export function archiveFailedProjectlessWorkspace(snapshot: Workspace, paseo: Pa
 export async function archiveEmptyWorkspaces(
   workspaceIds: Set<string>,
   paseo: PaseoApi,
-  options:
-    | { requireNoAgents?: boolean; projectlessDirectory?: never }
-    | { requireNoAgents: true; projectlessDirectory: string } = {},
+  options: { requireNoAgents?: boolean; projectlessDirectory?: string } = {},
 ) {
   const errors: string[] = [];
   for (const workspaceId of workspaceIds) {
@@ -45,16 +53,16 @@ export async function archiveEmptyWorkspaces(
         snapshot.scripts.some((script) => script.lifecycle === "running")
       )
         continue;
-      if (options.projectlessDirectory !== undefined) {
-        // Match the exact directory the daemon returned for this launch's managed creation.
-        if (
-          !isProjectlessDirectory(snapshot) ||
-          snapshot.workspaceDirectory !== options.projectlessDirectory
-        )
-          continue;
+      // Only the coordinator's own managed directory qualifies, never another projectless one.
+      const projectless =
+        isProjectlessDirectory(snapshot) &&
+        snapshot.workspaceDirectory === options.projectlessDirectory;
+      if (projectless) {
         name = snapshot.title || snapshot.name;
       } else {
-        // The task archive option can only archive explicitly non-managed Local checkouts.
+        // A failed No project launch has no other candidate.
+        if (options.requireNoAgents && options.projectlessDirectory !== undefined) continue;
+        // Otherwise only explicitly non-managed Local checkouts can be archived.
         if (
           (snapshot.workspaceKind !== "directory" && snapshot.workspaceKind !== "local_checkout") ||
           snapshot.project?.checkout.isPaseoOwnedWorktree !== false ||
@@ -76,11 +84,24 @@ export async function archiveEmptyWorkspaces(
         )
       )
         continue;
+      // Archival removes a managed directory. Stock Paseo skips its own content check for some
+      // connections, which would hide the workspace while its files stay on disk.
+      if (projectless && !(await isEmptyDirectory(snapshot.workspaceDirectory)))
+        throw new Error("The workspace was kept because its folder contains files.");
       const result = await workspace.archive();
       if (result.error || !result.archivedAt)
         throw new Error(result.error || "Workspace archival was not confirmed.");
       // The stock host can report success after a partial teardown; check the active directory.
       if (await workspace.refresh()) throw new Error("The workspace is still active.");
+      // The record can be archived while its directory stays, such as after a late file write.
+      // The SDK returns this protocol field, but its result type does not declare it.
+      const { directoryLeftBehind } = result as typeof result & {
+        directoryLeftBehind?: { path: string; reason: string };
+      };
+      if (directoryLeftBehind)
+        throw new Error(
+          `The workspace was archived, but its folder remains at ${directoryLeftBehind.path}. ${directoryLeftBehind.reason}`,
+        );
     } catch (error) {
       errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }

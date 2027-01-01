@@ -637,6 +637,14 @@ test("stock browser starts the coordinator in the configured project", async ({ 
     await defaultBase.selectOption("current");
     await expect.poll(async () => (await readValues()).worktreeBase).toBe("current");
 
+    const defaultCleanup = page
+      .getByTestId("multi-project-default-archive-workspaces")
+      .getByRole("switch");
+    await expect(defaultCleanup).not.toBeChecked();
+    await defaultCleanup.click();
+    await expect.poll(async () => (await readValues()).archiveEmptyWorkspaces).toBe(true);
+    await expect(defaultCleanup).toBeChecked();
+
     // Saving and removing provider defaults keeps the setting.
     await provider.selectOption("codex");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -653,6 +661,7 @@ test("stock browser starts the coordinator in the configured project", async ({ 
       providers: {},
       isolation: "worktree",
       worktreeBase: "current",
+      archiveEmptyWorkspaces: true,
       coordinatorProject: expect.objectContaining({
         projectId: notes.projectId,
         projectRootPath: notes.projectRootPath,
@@ -716,6 +725,7 @@ test("stock browser starts the coordinator in the configured project", async ({ 
         providers: {},
         isolation: "worktree",
         worktreeBase: "current",
+        archiveEmptyWorkspaces: true,
       });
     await expect(page.getByRole("alert")).toHaveCount(0);
     await page.goto(taskUrl);
@@ -981,6 +991,67 @@ test("stock browser keeps a launch retry unchanged when the coordinator setting 
     const agents = (await f.paseo.agents.list()).entries;
     expect(agents.map(({ agent }) => agent.cwd)).toEqual([first!.projectRootPath]);
   } finally {
+    await f.close();
+  }
+});
+
+test("stock browser waits for the saved cleanup default before offering Archive", async ({
+  page,
+}) => {
+  const f = await fixture();
+  const settingsGate = deferred();
+  try {
+    const serverId = f.daemon.daemon.getServerId();
+    const endpoint = `127.0.0.1:${f.daemon.port}`;
+    const settings = settingsRpc(agentDefaults.id);
+    await updateSavedDefaults(f, { archiveEmptyWorkspaces: true });
+    const coordinator = await f.launch();
+    const held = new Set<string>();
+    await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (
+            message?.type === "plugin.rpc.invoke.request" &&
+            message.method === settings.read.name
+          )
+            held.add(message.requestId);
+        }
+        server.send(data);
+      });
+      server.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (
+            message?.type === "plugin.rpc.invoke.response" &&
+            held.has(message.payload.requestId)
+          ) {
+            void settingsGate.promise.then(() => route.send(data));
+            return;
+          }
+        }
+        route.send(data);
+      });
+    });
+    await configureBrowserHost(page, serverId, endpoint);
+    await openPluginScreen(
+      page,
+      `http://${endpoint}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`,
+      "multi-project-screen",
+    );
+    await expect(page.getByTestId(`multi-project-task-${coordinator.agentId}`)).toBeVisible();
+    expect(held.size).toBeGreaterThan(0);
+    const archive = page.getByTestId(`multi-project-archive-${coordinator.agentId}`);
+    await expect(archive).toBeDisabled();
+    settingsGate.resolve();
+    await expect(archive).toBeEnabled();
+    await archive.click();
+    await expect(
+      page.getByTestId("multi-project-archive-workspaces").getByRole("switch"),
+    ).toBeChecked();
+  } finally {
+    settingsGate.resolve();
     await f.close();
   }
 });
@@ -1390,9 +1461,28 @@ for (const compact of [false, true]) {
       await page.getByTestId("multi-project-archive-cancel").click();
       await expect(task).toBeVisible();
       expect((await f.paseo.agents.ref(coordinator.id).refresh())!.agent.archivedAt).toBeNull();
-      await page.getByTestId(`multi-project-archive-${coordinator.id}`).click();
+      // The saved default preselects the choice, which stays editable without changing the default.
+      // An open dialog keeps its choice. The form behind it shows when the update has arrived.
+      const archiveButton = page.getByTestId(`multi-project-archive-${coordinator.id}`);
+      const coordinatorStatus = page.getByTestId("multi-project-coordinator");
+      await expect(coordinatorStatus).toHaveCount(0);
+      await archiveButton.click();
       await expect(cleanup).not.toBeChecked();
+      await updateSavedDefaults(f, {
+        archiveEmptyWorkspaces: true,
+        coordinatorProject: NO_PROJECT,
+      });
+      await expect(coordinatorStatus).toContainText("with no project");
+      await expect(cleanup).not.toBeChecked();
+      await page.getByTestId("multi-project-archive-cancel").click();
+      await archiveButton.click();
+      await expect(cleanup).toBeChecked();
       await cleanup.click();
+      await expect(cleanup).not.toBeChecked();
+      await page.getByTestId("multi-project-archive-cancel").click();
+      expect((await readSavedDefaults(f)).values.archiveEmptyWorkspaces).toBe(true);
+      await page.getByTestId(`multi-project-archive-${coordinator.id}`).click();
+      await expect(cleanup).toBeChecked();
       archiveFailureAgentId = unrelated.id;
       await page.getByTestId("multi-project-archive-confirm").click();
       await expect(page.getByTestId("multi-project-archive-error")).toContainText(

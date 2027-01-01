@@ -21,7 +21,7 @@ Preserve the daemon-owned workspace and coordinator keys for project-backed laun
 
 Use agent APIs for task archival; project files and managed worktrees must survive. Keep the coordinator available after partial worker failures so users can retry. Keeping workers detaches direct children while preserving their subagent trees.
 
-Optional workspace cleanup must stay off by default and use public workspace APIs only for verified non-managed Local workspaces used by the task. Skip workspaces with active agents, terminals, services or setup. Report cleanup failures separately from successful task archival.
+Optional workspace cleanup must stay off by default and use public workspace APIs only for verified non-managed Local workspaces used by the task and the coordinator's own No project directory when it is empty. Never force archival. Skip workspaces with active agents, terminals, services or setup. Report cleanup failures separately from successful task archival.
 
 Failed No project launches may archive only the managed directory returned for that attempt's workspace key, after a confirmed agent-stage failure with no registered agent. Skip archival if the workspace identity or directory cannot be verified or if any agent, including an archived one, remains. An uncertain outcome keeps the identity and workspace.
 
