@@ -878,6 +878,9 @@ test("keeps the No project choice on retry and gives the next task its own works
     expect((await archive(next.agentId, true)).workspaceCleanupErrors).toEqual([]);
     expect((await worker.refresh())!.agent.archivedAt).toEqual(expect.any(String));
     expect(await f.paseo.workspaces.ref(next.workspaceId).refresh()).toBeNull();
+    await expect(access(nextWorkspace!.workspaceDirectory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(await unrelated.refresh()).not.toBeNull();
     expect(await f.paseo.workspaces.ref(workspace.id).refresh()).not.toBeNull();
     expect(await f.paseo.workspaces.ref(workerWorkspaceId).refresh()).not.toBeNull();

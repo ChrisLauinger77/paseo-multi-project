@@ -485,6 +485,7 @@ export function TaskScreen({ theme, layout, navigation, openSettings }: TaskScre
           <ArchiveTask
             task={task}
             theme={theme}
+            settingsLoading={defaults.status === "loading"}
             defaultArchiveEmptyWorkspaces={
               defaults.status === "ready" && defaults.values.archiveEmptyWorkspaces
             }

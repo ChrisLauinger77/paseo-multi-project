@@ -8,11 +8,13 @@ import { archiveRpc, type TaskSummary } from "../shared/contracts";
 export function ArchiveTask({
   task,
   theme,
+  settingsLoading,
   defaultArchiveEmptyWorkspaces,
   onArchived,
 }: {
   task: TaskSummary;
   theme: PluginScreenProps["theme"];
+  settingsLoading: boolean;
   defaultArchiveEmptyWorkspaces: boolean;
   onArchived(workspaceCleanupErrors: string[]): void;
 }) {
@@ -46,13 +48,15 @@ export function ArchiveTask({
         accessibilityRole="button"
         accessibilityLabel={`Archive ${task.title}`}
         testID={`multi-project-archive-${task.id}`}
+        // The dialog copies the saved default once, so wait until it is known.
+        disabled={settingsLoading}
         onPress={() => {
           setError(null);
           // Copy the default so a later settings update cannot change an open confirmation.
           setArchiveEmptyWorkspaces(defaultArchiveEmptyWorkspaces);
           setOpen(true);
         }}
-        style={{ alignSelf: "flex-start", paddingVertical: 8 }}
+        style={{ alignSelf: "flex-start", paddingVertical: 8, opacity: settingsLoading ? 0.5 : 1 }}
       >
         <Text style={{ color: colors.accent }}>Archive…</Text>
       </Pressable>

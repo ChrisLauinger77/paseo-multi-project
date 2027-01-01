@@ -995,6 +995,67 @@ test("stock browser keeps a launch retry unchanged when the coordinator setting 
   }
 });
 
+test("stock browser waits for the saved cleanup default before offering Archive", async ({
+  page,
+}) => {
+  const f = await fixture();
+  const settingsGate = deferred();
+  try {
+    const serverId = f.daemon.daemon.getServerId();
+    const endpoint = `127.0.0.1:${f.daemon.port}`;
+    const settings = settingsRpc(agentDefaults.id);
+    await updateSavedDefaults(f, { archiveEmptyWorkspaces: true });
+    const coordinator = await f.launch();
+    const held = new Set<string>();
+    await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (
+            message?.type === "plugin.rpc.invoke.request" &&
+            message.method === settings.read.name
+          )
+            held.add(message.requestId);
+        }
+        server.send(data);
+      });
+      server.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (
+            message?.type === "plugin.rpc.invoke.response" &&
+            held.has(message.payload.requestId)
+          ) {
+            void settingsGate.promise.then(() => route.send(data));
+            return;
+          }
+        }
+        route.send(data);
+      });
+    });
+    await configureBrowserHost(page, serverId, endpoint);
+    await openPluginScreen(
+      page,
+      `http://${endpoint}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`,
+      "multi-project-screen",
+    );
+    await expect(page.getByTestId(`multi-project-task-${coordinator.agentId}`)).toBeVisible();
+    expect(held.size).toBeGreaterThan(0);
+    const archive = page.getByTestId(`multi-project-archive-${coordinator.agentId}`);
+    await expect(archive).toBeDisabled();
+    settingsGate.resolve();
+    await expect(archive).toBeEnabled();
+    await archive.click();
+    await expect(
+      page.getByTestId("multi-project-archive-workspaces").getByRole("switch"),
+    ).toBeChecked();
+  } finally {
+    settingsGate.resolve();
+    await f.close();
+  }
+});
+
 for (const observationFails of [false, true]) {
   test(`reads tasks after observation settles, observation failure=${observationFails}`, async ({
     page,
