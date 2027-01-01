@@ -6,9 +6,18 @@ Open the plugin from the sidebar or Command Center. The task picker and Agent de
 
 Attach files or images on desktop/web or import a file from the daemon host to share context with the coordinator and all project workers. Recent tasks links to coordinators and workers and offers Archive, with a choice to archive workers or keep them as independent agents. Archiving preserves project files and worktrees. Optional cleanup of empty Local workspace entries is off by default and preserves workspaces still in use.
 
-Requires Paseo daemon and connected app 0.23.3 or newer (`>=0.23.3`), registered projects, and an available provider with Paseo tools enabled. CI tests against stock Paseo 0.23.3. The interface is English. Desktop and compact browser layouts are tested. Native mobile execution needs verification.
+The plugin needs registered projects and an available provider with Paseo tools enabled. The installed plugin release determines the version requirement for both the Paseo daemon and the connected app.
 
-Open **Agent defaults** with the settings button on the task screen, or from the plugin's settings, to save one model and set of agent options per provider. Set **Default isolation** to start new tasks with Local or Worktree, and **Default worktree base** to choose where their worktrees start. **Coordinator project** defaults to **First selected project**. Choose **No project** for a separate Paseo-managed directory per task, or choose any registered project, including a non-Git directory. Workers still run in the selected projects using the task's isolation. Choose a project context to edit options supplied by its configuration. New tasks load the selected provider's defaults and let you edit them for that task. The coordinator and project workers use the task's final provider and options. Paseo stores the defaults on that host and shares them with connected clients. They survive reloads and updates and are deleted when you remove the plugin installation.
+| Plugin release | Paseo requirement  |
+| -------------- | ------------------ |
+| v0.7.0         | `>=0.23.3`         |
+| v0.1.7–v0.6.0  | `>=0.15.0`         |
+| v0.1.6         | `>=0.15.0 <0.17.0` |
+| v0.1.0–v0.1.5  | `>=0.15.4 <0.16.0` |
+
+CI tests against stock Paseo 0.23.3. The interface is English. Desktop and compact browser layouts are tested. Native mobile execution needs verification.
+
+Open **Agent defaults** with the settings button on the task screen, or from the plugin's settings, to save one model and set of agent options per provider. Set **Default isolation** to start new tasks with Local or Worktree, and **Default worktree base** to choose where their worktrees start. **Coordinator project** defaults to **First selected project**. Choose any registered project, including a non-Git directory, or choose **No project** (available starting in v0.7.0) for a separate Paseo-managed directory per task. Workers still run in the selected projects using the task's isolation. Choose a project context to edit options supplied by its configuration. New tasks load the selected provider's defaults and let you edit them for that task. The coordinator and project workers use the task's final provider and options. Paseo stores the defaults on that host and shares them with connected clients. They survive reloads and updates and are deleted when you remove the plugin installation.
 
 Project names/paths, task text, attachments and worker results are sent to your configured agent providers. For **No project**, the plugin names the workspace from the task's first line and sends the full task prompt and attachments directly to the configured coordinator. Tasks that start worktrees from the current branch also send the selected projects' current branch names. The plugin reads project/provider/agent information and stores task input and attachment references on coordinator labels. Paseo stores prompts and agent history. The plugin runs locally on the daemon with the user's access and has no separate hosted service, telemetry or additional API key.
 

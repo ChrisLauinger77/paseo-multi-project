@@ -14,10 +14,12 @@ This is a standalone plugin. It requires no Paseo fork or upstream PR #5014. The
 
 The installed plugin release determines the requirement for both the Paseo daemon and the connected app.
 
-| Plugin release | Paseo requirement |
-| -------------- | ----------------- |
-| v0.7.0         | `>=0.23.3`        |
-| v0.1.0–v0.6.0  | `>=0.15.0`        |
+| Plugin release | Paseo requirement  |
+| -------------- | ------------------ |
+| v0.7.0         | `>=0.23.3`         |
+| v0.1.7–v0.6.0  | `>=0.15.0`         |
+| v0.1.6         | `>=0.15.0 <0.17.0` |
+| v0.1.0–v0.1.5  | `>=0.15.4 <0.16.0` |
 
 CI tests v0.7.0 against stock Paseo 0.23.3. Its manifest also accepts newer Paseo releases.
 
@@ -73,7 +75,7 @@ With Worktree isolation, each worker gets a new branch in its own checkout. The 
 ### Coordinator project
 
 - **First selected project** is the default.
-- **No project** gives each task its own Paseo-managed directory. Paseo groups these coordinators under **No project**.
+- **No project**, available starting in v0.7.0, gives each task its own Paseo-managed directory. Paseo groups these coordinators under **No project**.
 - You can choose any registered project on the host, including a non-Git directory. If its registration is removed or its path or kind changes, choose a location again before launching.
 - Workers run in the task's selected projects using the chosen Local or Worktree isolation. A registered coordinator project gets a worker only if you also select it as a target.
 - The form shows the configured location above **Start task**. An unchanged retry keeps the location of that attempt until you select **Use the current setting**.
