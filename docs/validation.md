@@ -1,5 +1,11 @@
 # Validation
 
+## No project first-turn recovery review follow-up — 2027-01-01
+
+The regression test reproduced the launch error when the fake provider refused the first turn. The fix returns the existing coordinator in error. Two unchanged retries return the same coordinator and workspace with a single provider delivery attempt, even after the fake provider recovers. A message sent explicitly from the coordinator chat starts a turn. The lost-send-reply and lost-startup-reply tests also passed.
+
+On stock Paseo 0.23.3 with Node 22.24.0 and npm 10.9.9, all 105 unit and compatibility tests and all 14 browser tests passed. Formatting, typecheck, and lint passed.
+
 ## No project prompt delivery and Refresh review follow-up — 2027-01-01
 
 The regression tests reproduced the extra naming session and failed Refresh with fake providers. The fixture now disables every built-in provider without a test adapter. With workspace naming configured, a No project launch starts one coordinator model session. The tests also verify that the task is withheld when the managed directory is missing, a lost send reply delivers the prompt and inline image only once, and Refresh unblocks Start task after a failed provider-options request. The lost-startup-reply test still verifies recovery after workspace archival.

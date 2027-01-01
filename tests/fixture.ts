@@ -55,6 +55,7 @@ export async function fixture(
   const firstPrompt = deferred<AgentPromptInput>();
   const prompts: AgentPromptInput[] = [];
   const sessionFailures = { remaining: 0 };
+  const turnFailures = { remaining: 0 };
   const attachmentDirectory = path.join(root, "plugin-attachments");
   function recordNotification(prompt: unknown) {
     const text = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
@@ -75,6 +76,10 @@ export async function fixture(
     supportsMcpServers: true,
     onStartTurn: (prompt) => {
       prompts.push(prompt);
+      if (turnFailures.remaining > 0) {
+        turnFailures.remaining--;
+        throw new Error("Test provider refused the first turn");
+      }
       firstPrompt.resolve(prompt);
       recordNotification(prompt);
     },
@@ -287,6 +292,7 @@ export async function fixture(
       attachmentDirectory,
       firstPrompt,
       prompts,
+      turnFailures,
       sessionFailures,
       daemon,
       driver,

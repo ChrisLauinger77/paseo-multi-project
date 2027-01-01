@@ -995,6 +995,36 @@ test("No project delivers the prompt once when the send response is lost", async
   }
 }, 60000);
 
+test("No project opens the same coordinator when the provider refuses its first turn", async () => {
+  const f = await fixture(false, undefined, { projectOptions: true });
+  try {
+    f.turnFailures.remaining = 1;
+    const request: TaskLaunch = { ...f.request, coordinatorProject: NO_PROJECT };
+    const coordinator = await f.launch(request);
+    const agent = f.paseo.agents.ref(coordinator.agentId);
+    expect(await agent.refresh()).toMatchObject({
+      agent: { status: "error", workspaceId: coordinator.workspaceId },
+    });
+
+    // The test provider can start turns again. The old message receipt still owns the prompt.
+    expect(f.turnFailures.remaining).toBe(0);
+    expect(await f.launch(request)).toEqual(coordinator);
+    expect(await f.launch(request)).toEqual(coordinator);
+    expect((await f.paseo.workspaces.list()).entries.map(({ id }) => id)).toEqual([
+      coordinator.workspaceId,
+    ]);
+    expect((await f.paseo.agents.list()).entries.map(({ agent }) => agent.id)).toEqual([
+      coordinator.agentId,
+    ]);
+    expect(f.prompts).toHaveLength(1);
+
+    await agent.send("Try again from the coordinator chat");
+    expect(f.prompts).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
 test.each(["workspace", "coordinator"])(
   "resumes a launch whose %s was created before workspaces had titles",
   async (stage) => {

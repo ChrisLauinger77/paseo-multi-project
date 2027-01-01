@@ -125,8 +125,20 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
         await archiveFailedProjectlessWorkspace(workspace, paseo),
       );
     }
-    // A replay uses the same daemon message receipt if the send already succeeded.
-    await paseo.agents.ref(input.id).send(prompt, { messageId: input.id, attachments, images });
+    const coordinator = paseo.agents.ref(input.id);
+    try {
+      // Reuse the same receipt: Paseo may have dispatched the prompt before a send failed.
+      await coordinator.send(prompt, { messageId: input.id, attachments, images });
+    } catch (error) {
+      const current = await coordinator.refresh().catch(() => null);
+      // Open the chat with the provider error, as a project-backed launch does.
+      if (
+        current?.agent.status !== "error" ||
+        current.agent.workspaceId !== workspaceId ||
+        current.agent.archivedAt
+      )
+        throw error;
+    }
     return { workspaceId, agentId: input.id };
   }
 
