@@ -1,4 +1,5 @@
 import type {
+  CoordinatorProject,
   Isolation,
   TaskAgentConfig,
   TaskLaunch,
@@ -16,7 +17,7 @@ export interface TaskFormState {
   isolation: Isolation;
   worktreeBase: WorktreeBase;
   /** Where the coordinator starts. Null is the first selected project, undefined is not known yet. */
-  coordinatorProject: TaskProject | null | undefined;
+  coordinatorProject: CoordinatorProject | null | undefined;
   /** The saved setting differs from the one an outstanding launch attempt uses. */
   coordinatorSettingChanged: boolean;
   config: TaskAgentConfig | null;
@@ -24,7 +25,10 @@ export interface TaskFormState {
   error: string | null;
   result: { agentId: string; workspaceId: string } | null;
 }
-function sameProject(left: TaskProject | null | undefined, right: TaskProject | null | undefined) {
+function sameCoordinator(
+  left: TaskFormState["coordinatorProject"],
+  right: TaskFormState["coordinatorProject"],
+) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 export function createTaskForm() {
@@ -46,9 +50,9 @@ export function createTaskForm() {
   const listeners = new Set<() => void>();
   let preferredIsolation: Isolation | null = null;
   let preferredWorktreeBase: WorktreeBase | null = null;
-  let savedCoordinator: TaskProject | null | undefined;
+  let savedCoordinator: TaskFormState["coordinatorProject"];
   let attempt: { fingerprint: string; request: TaskLaunch } | undefined;
-  function launchInput(config: TaskAgentConfig, coordinatorProject?: TaskProject | null) {
+  function launchInput(config: TaskAgentConfig, coordinatorProject: CoordinatorProject | null) {
     return {
       task: state.task,
       attachments: state.attachments,
@@ -72,7 +76,8 @@ export function createTaskForm() {
       JSON.stringify(launchInput(state.config, attempted)) === attempt.fingerprint;
     state.coordinatorProject = retrying ? attempted : savedCoordinator;
     state.coordinatorSettingChanged =
-      savedCoordinator !== undefined && !sameProject(state.coordinatorProject, savedCoordinator);
+      savedCoordinator !== undefined &&
+      !sameCoordinator(state.coordinatorProject, savedCoordinator);
   }
   function publish(patch: Partial<TaskFormState>) {
     state = { ...state, ...patch };
@@ -127,8 +132,8 @@ export function createTaskForm() {
       publish({});
     },
     /** Undefined means the setting cannot be read, which blocks new launches. */
-    setSavedCoordinatorProject(project: TaskProject | null | undefined) {
-      if (sameProject(savedCoordinator, project)) return;
+    setSavedCoordinatorProject(project: TaskFormState["coordinatorProject"]) {
+      if (sameCoordinator(savedCoordinator, project)) return;
       savedCoordinator = project;
       publish({});
     },

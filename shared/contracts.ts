@@ -14,6 +14,9 @@ export const projectSchema = z.object({
   projectKind: z.enum(["git", "non_git", "directory"]),
 });
 export type TaskProject = z.infer<typeof projectSchema>;
+export const NO_PROJECT = "no-project";
+export const coordinatorProjectSchema = z.union([projectSchema, z.literal(NO_PROJECT)]);
+export type CoordinatorProject = z.infer<typeof coordinatorProjectSchema>;
 export const agentConfigSchema = z.object({
   provider: z.string().min(1),
   model: z.string().min(1),
@@ -81,7 +84,7 @@ export const launchSchema = z
     // Where worktrees start. Omitted: the repository's default branch.
     worktreeBase: worktreeBaseSchema.optional(),
     // Home of the coordinator workspace, not a worker target. Omitted: first selected project.
-    coordinatorProject: projectSchema.optional(),
+    coordinatorProject: coordinatorProjectSchema.optional(),
     config: agentConfigSchema,
     attachments: z.array(attachmentSchema).max(MAX_ATTACHMENTS).optional(),
   })

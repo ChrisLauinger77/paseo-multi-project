@@ -1,6 +1,11 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
-import { agentConfigSchema, isolationSchema, projectSchema, worktreeBaseSchema } from "./contracts";
+import {
+  agentConfigSchema,
+  coordinatorProjectSchema,
+  isolationSchema,
+  worktreeBaseSchema,
+} from "./contracts";
 
 export const agentDefaults = defineSettings({
   id: "agent-defaults",
@@ -10,8 +15,7 @@ export const agentDefaults = defineSettings({
     providers: z.record(z.string().min(1), agentConfigSchema.omit({ provider: true })).default({}),
     isolation: isolationSchema.default("local"),
     worktreeBase: worktreeBaseSchema.default("default"),
-    // Snapshot of the registered project, so a removed or changed project can be reported.
-    coordinatorProject: projectSchema.optional(),
+    coordinatorProject: coordinatorProjectSchema.optional(),
   }),
 });
 

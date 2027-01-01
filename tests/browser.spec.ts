@@ -5,6 +5,7 @@ import {
   TASK_LABEL,
   INPUT_LABEL,
   MAX_ATTACHMENT_BYTES,
+  NO_PROJECT,
   featuresRpc,
   launchRpc,
   launchSchema,
@@ -627,8 +628,8 @@ test("stock browser starts the coordinator in the configured project", async ({ 
     await expect(coordinator.locator("option").first()).toHaveText("First selected project");
     await coordinator.selectOption(notes.projectId);
     await expect
-      .poll(async () => (await readValues()).coordinatorProject?.projectId)
-      .toBe(notes.projectId);
+      .poll(async () => (await readValues()).coordinatorProject)
+      .toMatchObject({ projectId: notes.projectId });
     await isolation.selectOption("worktree");
     await expect.poll(async () => (await readValues()).isolation).toBe("worktree");
     const defaultBase = page.getByRole("combobox", { name: "Default worktree base", exact: true });
@@ -735,9 +736,103 @@ test("stock browser starts the coordinator in the configured project", async ({ 
     await expect(page.getByRole("alert")).toContainText("changed");
     await coordinator.selectOption(first!.projectId);
     await expect
-      .poll(async () => (await readValues()).coordinatorProject?.projectRootPath)
-      .toBe(first!.projectRootPath);
+      .poll(async () => (await readValues()).coordinatorProject)
+      .toMatchObject({ projectRootPath: first!.projectRootPath });
     await expect(page.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("stock browser saves No project, refreshes provider options, and reopens its coordinator", async ({
+  page,
+}) => {
+  const f = await fixture();
+  try {
+    const serverId = f.daemon.daemon.getServerId();
+    const endpoint = `127.0.0.1:${f.daemon.port}`;
+    const origin = `http://${endpoint}`;
+    const settingsUrl = `${origin}/settings/hosts/${serverId}/plugins/paseo-multi-project/agent-defaults`;
+    const taskUrl = `${origin}/h/${serverId}/plugin/paseo-multi-project/surface/tasks`;
+    const [target] = f.request.projects;
+    let featureRequests = 0;
+    let failedRequest: string | undefined;
+    await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => {
+        if (data.toString().startsWith("{")) {
+          const message = findRpc(JSON.parse(data.toString()));
+          if (
+            message?.type === "plugin.rpc.invoke.request" &&
+            message.method === featuresRpc.name
+          ) {
+            expect(featuresRpc.input.parse(message.input).cwd).toBeUndefined();
+            if (++featureRequests === 1) failedRequest = message.requestId;
+          }
+        }
+        server.send(data);
+      });
+      server.onMessage((data) => {
+        if (failedRequest && data.toString().startsWith("{")) {
+          const envelope = JSON.parse(data.toString());
+          const message = findRpc(envelope);
+          if (
+            message?.type === "plugin.rpc.invoke.response" &&
+            message.payload.requestId === failedRequest
+          ) {
+            Object.assign(message, {
+              type: "rpc_error",
+              payload: { requestId: failedRequest, error: "Provider options request failed" },
+            });
+            failedRequest = undefined;
+            route.send(JSON.stringify(envelope));
+            return;
+          }
+        }
+        route.send(data);
+      });
+    });
+    await configureBrowserHost(page, serverId, endpoint);
+    await openPluginScreen(page, settingsUrl, "multi-project-agent-defaults");
+    const coordinator = page.getByRole("combobox", { name: "Coordinator project", exact: true });
+    await expect(coordinator.locator("option:checked")).toHaveText("First selected project");
+    await coordinator.selectOption({ label: "No project" });
+    await expect
+      .poll(async () => (await readSavedDefaults(f)).values.coordinatorProject)
+      .toBe(NO_PROJECT);
+    await expect(coordinator.locator("option:checked")).toHaveText("No project");
+
+    await page.goto(taskUrl);
+    const title = "Start in a managed directory";
+    await page.getByTestId("multi-project-prompt").fill(title);
+    await page.getByRole("combobox", { name: "Provider", exact: true }).selectOption("codex");
+    await page.getByTestId(`multi-project-target-${target!.projectId}`).click();
+    await expect(page.getByTestId("multi-project-coordinator")).toContainText(
+      "The coordinator starts in a Paseo-managed directory with no project.",
+    );
+    await expect(page.getByRole("combobox", { name: "Isolation", exact: true })).toHaveValue(
+      "local",
+    );
+    const launch = page.getByTestId("multi-project-launch");
+    await expect(page.getByRole("alert")).toContainText("Provider options request failed");
+    await expect(launch).toBeDisabled();
+    await page.getByTestId("multi-project-refresh").click();
+    await expect(launch).toBeEnabled();
+    expect(featureRequests).toBeGreaterThan(1);
+    await launch.click();
+    await expect(page).not.toHaveURL(taskUrl);
+    const opened = new URL(page.url()).pathname;
+    const [{ agent, project }] = (await f.paseo.agents.list()).entries;
+    expect(project).toBeNull();
+    expect(JSON.parse(agent.labels[INPUT_LABEL]!)).toMatchObject({
+      coordinatorProject: NO_PROJECT,
+      projects: [{ projectId: target!.projectId }],
+    });
+    await page.goto(taskUrl);
+    const card = page.getByTestId(`multi-project-task-${agent.id}`);
+    await expect(card).toContainText(title);
+    await card.getByRole("button", { name: new RegExp(`^${title}`) }).click();
+    await expect(page).toHaveURL((current) => current.pathname === opened);
   } finally {
     await f.close();
   }

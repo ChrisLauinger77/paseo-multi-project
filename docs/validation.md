@@ -1,5 +1,41 @@
 # Validation
 
+## No project replay after coordinator recovery — 2027-01-01
+
+The regression reproduced `agent_request_outcome_unknown` when an unchanged launch was replayed after the coordinator recovered. On that response, the plugin now returns the same coordinator while it is idle or running. The test verifies that Paseo attempts to deliver the original prompt only once and that an archived coordinator is excluded. Four focused compatibility tests passed on stock Paseo 0.23.3, covering this case and the lost send and startup replies.
+
+On Node 22.24.0 and npm 10.9.9, all 105 unit and compatibility tests and the focused No project browser test passed. Formatting, typecheck, and lint passed.
+
+## No project first-turn recovery review follow-up — 2027-01-01
+
+The regression test reproduced the launch error when the fake provider refused the first turn. The fix returns the existing coordinator in error. Two unchanged retries return the same coordinator and workspace with a single provider delivery attempt, even after the fake provider recovers. A message sent explicitly from the coordinator chat starts a turn. The lost-send-reply and lost-startup-reply tests also passed.
+
+On stock Paseo 0.23.3 with Node 22.24.0 and npm 10.9.9, all 105 unit and compatibility tests and all 14 browser tests passed. Formatting, typecheck, and lint passed.
+
+## No project prompt delivery and Refresh review follow-up — 2027-01-01
+
+The regression tests reproduced the extra naming session and failed Refresh with fake providers. The fixture now disables every built-in provider without a test adapter. With workspace naming configured, a No project launch starts one coordinator model session. The tests also verify that the task is withheld when the managed directory is missing, a lost send reply delivers the prompt and inline image only once, and Refresh unblocks Start task after a failed provider-options request. The lost-startup-reply test still verifies recovery after workspace archival.
+
+On Linux x64 with Node 22.24.0 and npm 10.9.9, formatting, typecheck, lint, and the package dry run passed. All 59 unit tests, 45 compatibility tests, and 14 browser tests passed on stock Paseo 0.23.3 with Chrome Headless Shell 161.0.8219.4.
+
+## No project coordinator — v0.7.0 — 2027-01-01
+
+The manifest enforces Paseo `>=0.23.3` for the daemon and the client app. This is the first stable release that enables projectless workspaces on the server plugin connection. Isolated stock Paseo 0.15.4 and 0.23.2 daemons rejected the v0.7.0 package at load time. Paseo 0.23.2 already advertises the app feature. An isolated probe on 0.23.2 reproduced a refused server plugin creation that left a managed workspace visible to the app. [Paseo server plugin fix](https://github.com/getpaseo/paseo/pull/14087)
+
+On Linux x64 with Node 22.24.0 and npm 10.9.9, formatting, typecheck, lint, and the format check passed. All 59 unit tests, 42 compatibility tests, and 14 browser tests passed on stock Paseo 0.23.3 with Chrome Headless Shell 161.0.8219.4. The standalone compatibility run also passed. The package dry run contained 38 files, and the stock daemon loaded the packed source without development dependencies. The declared screenshot shows the default task form with sample data.
+
+The integration tests verify separate managed directories, placement in the daemon-provided directory, unchanged retries after a lost response and a settings change, and Worktree creation in a selected worker project. They check attachment validation before workspace creation, attachment delivery over MCP and native tools on session open and resume, definite startup failure cleanup, preserved workspace and identity after uncertain failures, and preservation of managed workspaces that contain archived agents or belong to an archived task. The unit tests cover missing and throwing parent lookups. The browser test saves No project, launches a task, and reopens its coordinator from Recent tasks.
+
+The lost-failure regression test discards the reply after cleanup archives the workspace. It then verifies that an unchanged retry replays the original request, receives another daemon-confirmed failure, and can submit with a fresh identity. The separate workspace and agent requests could fail that replay before agent-stage progress once archival removed the directory. Using Paseo's combined workspace and initial-agent creation for No project keeps the failure replayable. All nine focused compatibility cases and the focused browser case passed after this change. The full rerun passed all 101 unit and compatibility tests and all 14 browser tests.
+
+The tests use isolated daemons and deterministic providers. The opt-in real-provider smoke and native-device tests did not run.
+
+## Paseo 0.23.3 minimum for v0.7.0 — 2027-01-01
+
+Plugin v0.7.0 requires `>=0.23.3`. This is the first stable Paseo release with the [server plugin fix for No project workspaces](https://github.com/getpaseo/paseo/pull/14087). The stock manifest validator rejects 0.23.2 and accepts 0.23.3 for both the daemon and the connected app. The README lists the requirements from earlier release tags.
+
+On Linux x64 with Node 22.24.0 and npm 10.9.9, formatting, typecheck, lint, and the format check passed. All 58 unit tests, 34 compatibility tests and 13 browser tests passed on stock Paseo 0.23.3 with Chrome Headless Shell 161.0.8219.4. The standalone compatibility run passed as well and included loading the packed plugin without development dependencies. A separate stock Paseo 0.23.2 daemon rejected the packed plugin with the new minimum.
+
 ## Paseo 0.23.2 compatibility — 2026-12-30
 
 The [PR #89 CI run](https://github.com/ChrisLauinger77/paseo-multi-project/actions/runs/52734365391/job/163211602747) opened Agent defaults in both layouts but timed out checking the old URL. The browser test now accepts either settings route for the fixture's exact host and plugin. Both desktop and compact tests also passed on 0.22.4, including the checks that going back preserves the task draft.
