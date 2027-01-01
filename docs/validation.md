@@ -2,9 +2,9 @@
 
 ## No project workspace cleanup and saved archive default — 2027-01-01
 
-Optional cleanup now includes the coordinator's own No project workspace when its folder is empty. The compatibility test verifies that the workspace stays with cleanup off, that a folder with files is kept and reported, and that an empty one is archived while an unrelated No project workspace and a managed worktree remain. The browser tests save the new default in Agent defaults, check that it preselects the archive dialog, and change the choice there without changing the saved default.
+Optional cleanup now includes the coordinator's own No project workspace when its folder is empty. The compatibility test verifies that the workspace stays with cleanup off, that a folder with files is kept and reported, and that an empty one is archived while an unrelated No project workspace and a managed worktree remain. The browser tests save the new default in Agent defaults, check that it preselects the archive dialog, and change the choice there without changing the saved default. They also verify that a settings update does not change an open dialog. A file written just before archival verifies that a folder left behind by Paseo is reported with its path. The preserved managed worktree hosts a worker of the archived task, so it is a cleanup candidate.
 
-On Linux x64 with Node 24.24.0 and stock Paseo 0.23.3, all 59 unit tests, 46 compatibility tests, and 14 browser tests passed, as did the format check, typecheck, and lint. The CI-pinned Node 22 runtime was not used for this run.
+On Linux x64 with Node 24.24.0 and stock Paseo 0.23.3, all 59 unit tests, 47 compatibility tests, and 14 browser tests passed, as did the format check, typecheck, and lint. The CI-pinned Node 22 runtime was not used for this run.
 
 ## Release v0.7.0 preflight — 2027-01-01
 

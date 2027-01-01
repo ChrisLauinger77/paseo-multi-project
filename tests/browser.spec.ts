@@ -1401,8 +1401,20 @@ for (const compact of [false, true]) {
       await expect(task).toBeVisible();
       expect((await f.paseo.agents.ref(coordinator.id).refresh())!.agent.archivedAt).toBeNull();
       // The saved default preselects the choice, which stays editable without changing the default.
-      await updateSavedDefaults(f, { archiveEmptyWorkspaces: true });
-      await page.getByTestId(`multi-project-archive-${coordinator.id}`).click();
+      // An open dialog keeps its choice. The form behind it shows when the update has arrived.
+      const archiveButton = page.getByTestId(`multi-project-archive-${coordinator.id}`);
+      const coordinatorStatus = page.getByTestId("multi-project-coordinator");
+      await expect(coordinatorStatus).toHaveCount(0);
+      await archiveButton.click();
+      await expect(cleanup).not.toBeChecked();
+      await updateSavedDefaults(f, {
+        archiveEmptyWorkspaces: true,
+        coordinatorProject: NO_PROJECT,
+      });
+      await expect(coordinatorStatus).toContainText("with no project");
+      await expect(cleanup).not.toBeChecked();
+      await page.getByTestId("multi-project-archive-cancel").click();
+      await archiveButton.click();
       await expect(cleanup).toBeChecked();
       await cleanup.click();
       await expect(cleanup).not.toBeChecked();

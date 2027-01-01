@@ -93,6 +93,15 @@ export async function archiveEmptyWorkspaces(
         throw new Error(result.error || "Workspace archival was not confirmed.");
       // The stock host can report success after a partial teardown; check the active directory.
       if (await workspace.refresh()) throw new Error("The workspace is still active.");
+      // The record can be archived while its directory stays, such as after a late file write.
+      // The SDK returns this protocol field, but its result type does not declare it.
+      const { directoryLeftBehind } = result as typeof result & {
+        directoryLeftBehind?: { path: string; reason: string };
+      };
+      if (directoryLeftBehind)
+        throw new Error(
+          `The workspace was archived, but its folder remains at ${directoryLeftBehind.path}. ${directoryLeftBehind.reason}`,
+        );
     } catch (error) {
       errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }

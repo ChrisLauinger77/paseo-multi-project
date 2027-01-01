@@ -20,9 +20,7 @@ export function ArchiveTask({
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The saved default applies until the user decides for this archive.
-  const [cleanupChoice, setCleanupChoice] = useState<boolean | null>(null);
-  const archiveEmptyWorkspaces = cleanupChoice ?? defaultArchiveEmptyWorkspaces;
+  const [archiveEmptyWorkspaces, setArchiveEmptyWorkspaces] = useState(false);
   const busy = useRef(false);
   const colors = theme.colors;
   const hasWorkers = task.workers.length > 0;
@@ -50,7 +48,8 @@ export function ArchiveTask({
         testID={`multi-project-archive-${task.id}`}
         onPress={() => {
           setError(null);
-          setCleanupChoice(null);
+          // Copy the default so a later settings update cannot change an open confirmation.
+          setArchiveEmptyWorkspaces(defaultArchiveEmptyWorkspaces);
           setOpen(true);
         }}
         style={{ alignSelf: "flex-start", paddingVertical: 8 }}
@@ -75,7 +74,7 @@ export function ArchiveTask({
             label="Archive empty Local workspaces"
             hint="Also archive this task's Local workspaces and its No project workspace when they have no active agents, terminals or services. Workspaces in use, managed worktrees and No project folders with files are kept."
             value={archiveEmptyWorkspaces}
-            onValueChange={setCleanupChoice}
+            onValueChange={setArchiveEmptyWorkspaces}
             disabled={pending}
             testID="multi-project-archive-workspaces"
           />
