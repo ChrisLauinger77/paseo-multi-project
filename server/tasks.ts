@@ -130,12 +130,15 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
       // Reuse the same receipt: Paseo may have dispatched the prompt before a send failed.
       await coordinator.send(prompt, { messageId: input.id, attachments, images });
     } catch (error) {
-      const current = await coordinator.refresh().catch(() => null);
-      // Open the chat with the provider error, as a project-backed launch does.
+      const current = (await coordinator.refresh().catch(() => null))?.agent;
+      // The send API exposes this daemon receipt code as the entire error message.
+      const outcomeUnknown =
+        error instanceof Error && error.message === "agent_request_outcome_unknown";
       if (
-        current?.agent.status !== "error" ||
-        current.agent.workspaceId !== workspaceId ||
-        current.agent.archivedAt
+        !current ||
+        current.workspaceId !== workspaceId ||
+        current.archivedAt ||
+        (!outcomeUnknown && current.status !== "error")
       )
         throw error;
     }

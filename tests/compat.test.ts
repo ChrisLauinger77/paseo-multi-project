@@ -995,7 +995,7 @@ test("No project delivers the prompt once when the send response is lost", async
   }
 }, 60000);
 
-test("No project opens the same coordinator when the provider refuses its first turn", async () => {
+test("No project reopens the same coordinator before and after recovering from a refused turn", async () => {
   const f = await fixture(false, undefined, { projectOptions: true });
   try {
     f.turnFailures.remaining = 1;
@@ -1019,7 +1019,22 @@ test("No project opens the same coordinator when the provider refuses its first 
     expect(f.prompts).toHaveLength(1);
 
     await agent.send("Try again from the coordinator chat");
+    await agent.waitForFinish(10000);
+    expect(await agent.refresh()).toMatchObject({ agent: { status: "idle" } });
+    expect(await f.launch(request)).toEqual(coordinator);
     expect(f.prompts).toHaveLength(2);
+
+    await agent.send("WORKER: keep the recovered coordinator active");
+    expect(await agent.refresh()).toMatchObject({ agent: { status: "running" } });
+    expect(await f.launch(request)).toEqual(coordinator);
+    expect(f.prompts).toHaveLength(3);
+
+    f.workers.resolve();
+    await agent.waitForFinish(10000);
+    await agent.archive();
+    await expect(f.launch(request)).rejects.toThrow();
+    expect(await agent.refresh()).toMatchObject({ agent: { archivedAt: expect.any(String) } });
+    expect(f.prompts).toHaveLength(3);
   } finally {
     await f.close();
   }

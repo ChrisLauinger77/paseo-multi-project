@@ -1,5 +1,11 @@
 # Validation
 
+## No project replay after coordinator recovery — 2027-01-01
+
+The regression reproduced `agent_request_outcome_unknown` when an unchanged launch was replayed after the coordinator recovered. On that response, the plugin now returns the same coordinator while it is idle or running. The test verifies that Paseo attempts to deliver the original prompt only once and that an archived coordinator is excluded. Four focused compatibility tests passed on stock Paseo 0.23.3, covering this case and the lost send and startup replies.
+
+On Node 22.24.0 and npm 10.9.9, all 105 unit and compatibility tests and the focused No project browser test passed. Formatting, typecheck, and lint passed.
+
 ## No project first-turn recovery review follow-up — 2027-01-01
 
 The regression test reproduced the launch error when the fake provider refused the first turn. The fix returns the existing coordinator in error. Two unchanged retries return the same coordinator and workspace with a single provider delivery attempt, even after the fake provider recovers. A message sent explicitly from the coordinator chat starts a turn. The lost-send-reply and lost-startup-reply tests also passed.
