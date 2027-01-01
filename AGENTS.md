@@ -17,7 +17,7 @@ Read [docs/architecture.md](docs/architecture.md) for the execution flow and [do
 
 Keep task state in Paseo agent records. Never manipulate daemon persistence files, grant permissions, or modify the main daemon from tests. Compatibility tests use an isolated stock npm server and explicit test provider adapters. No real provider credentials are needed for those tests; do not add auth gates.
 
-Preserve daemon-owned idempotency keys for workspace and coordinator creation and reuse an unchanged launch request after an ambiguous failure. Workers use stock agent-scoped `create_agent`, parent links and finish notifications; the coordinator yields after dispatch instead of polling or using provider-native subagents. Worktree failures must not fall back to Local.
+Preserve the daemon-owned workspace and coordinator keys for project-backed launches. A No project launch uses one daemon-owned workspace creation key with an initial coordinator whose agent ID is the launch ID. Reuse an unchanged launch request after an ambiguous failure. Workers use stock agent-scoped `create_agent`, parent links and finish notifications; the coordinator yields after dispatch instead of polling or using provider-native subagents. Worktree failures must not fall back to Local.
 
 Use agent APIs for task archival; project files and managed worktrees must survive. Keep the coordinator available after partial worker failures so users can retry. Keeping workers detaches direct children while preserving their subagent trees.
 

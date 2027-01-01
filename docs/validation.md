@@ -8,7 +8,9 @@ On Linux x64 with Node 22.24.0 and npm 10.9.9, formatting, typecheck, lint, and 
 
 The integration tests verify separate managed directories, placement in the daemon-provided directory, unchanged retries after a lost response and a settings change, and Worktree creation in a selected worker project. They check attachment validation before workspace creation, attachment delivery over MCP and native tools on session open and resume, definite startup failure cleanup, preserved workspace and identity after uncertain failures, and preservation of managed workspaces that contain archived agents or belong to an archived task. The unit tests cover missing and throwing parent lookups. The browser test saves No project, launches a task, and reopens its coordinator from Recent tasks.
 
-After archival removes a managed directory, an attempt whose definite failure reply was lost can be rejected before the daemon emits agent-stage progress. The plugin preserves the original identity in that case. The tests use isolated daemons and deterministic providers. The opt-in real-provider smoke and native-device tests did not run.
+The lost-failure regression test discards the reply after cleanup archives the workspace. It then verifies that an unchanged retry replays the original request, receives another daemon-confirmed failure, and can submit with a fresh identity. The separate workspace and agent requests could fail that replay before agent-stage progress once archival removed the directory. Using Paseo's combined workspace and initial-agent creation for No project keeps the failure replayable. All nine focused compatibility cases and the focused browser case passed after this change. The full rerun passed all 101 unit and compatibility tests and all 14 browser tests.
+
+The tests use isolated daemons and deterministic providers. The opt-in real-provider smoke and native-device tests did not run.
 
 ## Paseo 0.23.3 minimum for v0.7.0 — 2027-01-01
 

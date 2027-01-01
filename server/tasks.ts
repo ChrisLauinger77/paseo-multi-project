@@ -71,88 +71,115 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   if (features.error) throw new Error(features.error);
   const files = await store.resolve(input.attachments || []);
   const attachments = files.map(({ bytes: _bytes, ...file }) => file);
-  // Both operations use daemon-owned idempotency; a lost RPC response can be retried unchanged.
-  const context = {
-    source: home
-      ? { kind: "directory" as const, path: home.projectRootPath, projectId: home.projectId }
-      : { kind: "managed_directory" as const },
-    idempotencyKey: `multi-project:${input.id}:context`,
-  };
-  const workspace = await paseo.workspaces
-    .create({ ...context, title: deriveTitle(input.task) })
-    .catch((error: unknown) => {
-      // Plugin versions before 0.3.0 sent no title. The daemon rejects a different payload for a
-      // used key before creating anything, so repeat their request to resume that launch.
-      if (!home || !String(error).includes("workspace_request_key_conflict")) throw error;
-      return paseo.workspaces.create(context);
-    });
-  const projectlessWorkspace = home ? null : workspace.current();
-  if (!home && !isProjectlessDirectory(projectlessWorkspace)) {
-    throw new Error("Paseo did not return a managed directory for the No project coordinator.");
+  const title = deriveTitle(input.task);
+  const workspaceKey = `multi-project:${input.id}:context`;
+  const coordinatorOptions = (runId?: string) => ({
+    config: agentConfig,
+    title,
+    attachments: attachments.map((file) => ({ type: "uploaded_file" as const, ...file })),
+    images: files
+      .filter((file) => isVisionImage(file.mimeType))
+      .map((file) => ({ data: file.bytes.toString("base64"), mimeType: file.mimeType })),
+    labels: {
+      [TASK_LABEL]: "true",
+      [PLUGIN_LABEL]: "true",
+      [INPUT_LABEL]: JSON.stringify(input),
+    },
+    prompt: buildOrchestrationPrompt({
+      task: input.task,
+      projects: input.projects,
+      isolation: input.isolation,
+      worktreeBase: input.worktreeBase,
+      agent: input.config,
+      attachments,
+      runId,
+    }),
+  });
+  if (!home) {
+    // One daemon receipt covers both resources. A standalone agent request can fail at its
+    // directory check before replaying creation progress once the workspace is archived.
+    // An empty agent cwd lets Paseo use the directory it allocates.
+    let creation: CreationSnapshot | undefined;
+    try {
+      const workspace = await paseo.workspaces.create({
+        source: { kind: "managed_directory" },
+        title,
+        idempotencyKey: workspaceKey,
+        agent: { ...coordinatorOptions(input.id), cwd: "", agentId: input.id },
+        onEvent: (snapshot) => {
+          creation = snapshot;
+        },
+      });
+      if (!isProjectlessDirectory(workspace.current())) {
+        throw new Error("Paseo did not return a managed directory for the No project coordinator.");
+      }
+      return { workspaceId: workspace.id, agentId: input.id };
+    } catch (error) {
+      const workspace = creation?.workspace ?? null;
+      if (!isDefiniteAgentFailure(creation) || !isProjectlessDirectory(workspace)) throw error;
+      return launchFailure(
+        error,
+        workspace.id,
+        await archiveFailedProjectlessWorkspace(workspace, paseo),
+      );
+    }
   }
+
+  const context = {
+    source: { kind: "directory" as const, path: home.projectRootPath, projectId: home.projectId },
+    idempotencyKey: workspaceKey,
+  };
+  const workspace = await paseo.workspaces.create({ ...context, title }).catch((error: unknown) => {
+    // Plugin versions before 0.3.0 sent no title. The daemon rejects a different payload for a
+    // used key before creating anything, so repeat their request to resume that launch.
+    if (!String(error).includes("workspace_request_key_conflict")) throw error;
+    return paseo.workspaces.create(context);
+  });
   let creation: CreationSnapshot | undefined;
   try {
     const createCoordinator = (runId?: string) =>
       workspace.agents.create({
+        ...coordinatorOptions(runId),
+        idempotencyKey: `multi-project:${input.id}:coordinator`,
         onEvent: (snapshot) => {
           creation = snapshot;
         },
-        config: agentConfig,
-        title: deriveTitle(input.task),
-        attachments: attachments.map((file) => ({ type: "uploaded_file" as const, ...file })),
-        images: files
-          .filter((file) => isVisionImage(file.mimeType))
-          .map((file) => ({ data: file.bytes.toString("base64"), mimeType: file.mimeType })),
-        idempotencyKey: `multi-project:${input.id}:coordinator`,
-        labels: {
-          [TASK_LABEL]: "true",
-          [PLUGIN_LABEL]: "true",
-          [INPUT_LABEL]: JSON.stringify(input),
-        },
-        prompt: buildOrchestrationPrompt({
-          task: input.task,
-          projects: input.projects,
-          isolation: input.isolation,
-          worktreeBase: input.worktreeBase,
-          agent: input.config,
-          attachments,
-          runId,
-        }),
       });
     const coordinator = await createCoordinator(input.id).catch((error: unknown) => {
       // Replaying a pre-naming Worktree launch requires its original prompt and key.
-      if (
-        !home ||
-        input.isolation !== "worktree" ||
-        !String(error).includes("agent_request_key_conflict")
-      )
+      if (input.isolation !== "worktree" || !String(error).includes("agent_request_key_conflict"))
         throw error;
       creation = undefined;
       return createCoordinator();
     });
     return { agentId: coordinator.id, workspaceId: workspace.id };
   } catch (error) {
-    // Only an explicit daemon failure before registration permits a new identity.
-    // Missing progress, lost responses and partially created agents remain ambiguous.
-    if (
-      creation?.phase !== "failed" ||
-      creation.outcomeUnknown !== false ||
-      creation.failedStage !== "agent" ||
-      creation.agent
-    )
-      throw error;
-    const cleanupErrors = projectlessWorkspace
-      ? await archiveFailedProjectlessWorkspace(projectlessWorkspace, paseo)
-      : await archiveEmptyWorkspaces(new Set([workspace.id]), paseo, { requireNoAgents: true });
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      error: cleanupErrors.length
-        ? `${message} Workspace cleanup: ${cleanupErrors.join("; ")}`
-        : message,
-      workspaceId: workspace.id,
-      retryWithNewIdentity: true as const,
-    };
+    if (!isDefiniteAgentFailure(creation)) throw error;
+    const cleanupErrors = await archiveEmptyWorkspaces(new Set([workspace.id]), paseo, {
+      requireNoAgents: true,
+    });
+    return launchFailure(error, workspace.id, cleanupErrors);
   }
+}
+
+function isDefiniteAgentFailure(creation: CreationSnapshot | undefined) {
+  return (
+    creation?.phase === "failed" &&
+    creation.outcomeUnknown === false &&
+    creation.failedStage === "agent" &&
+    !creation.agent
+  );
+}
+
+function launchFailure(error: unknown, workspaceId: string, cleanupErrors: string[]) {
+  const message = error instanceof Error ? error.message : String(error);
+  return {
+    error: cleanupErrors.length
+      ? `${message} Workspace cleanup: ${cleanupErrors.join("; ")}`
+      : message,
+    workspaceId,
+    retryWithNewIdentity: true as const,
+  };
 }
 
 function summary(agent: PaseoAgent) {

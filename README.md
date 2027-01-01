@@ -95,7 +95,7 @@ The coordinator uses Paseo tools to prepare targets and start children; it does 
 
 A failed launch keeps the input and attachment references and shows an error. An unchanged retry reuses the daemon's creation identities while the form remains open. A confirmed coordinator startup failure before agent registration permits a fresh identity. The plugin attempts to archive that launch's verified context workspace only if it has no agents (including archived agents), terminals, running services or setup.
 
-An uncertain failure preserves the workspace and retry identity. Check **Recent tasks** for a coordinator that may already exist, and look under **No project** in Paseo for any managed directory left by the attempt. If you lost the response to a definite failure, retrying that attempt can report a missing managed directory after successful cleanup. Check **Recent tasks** and the workspace history before starting a fresh task. Use Paseo's workspace menu to inspect or archive a directory left after skipped or failed cleanup.
+An uncertain failure preserves the workspace and retry identity. Check **Recent tasks** for a coordinator that may already exist, and look under **No project** in Paseo to inspect or archive a managed directory left after skipped or failed cleanup. If the response to a definite failure was lost, retry the same task so Paseo can confirm the failure again. The form then uses a fresh identity on the next submit.
 
 ## Existing fork users
 
