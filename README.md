@@ -16,12 +16,12 @@ The installed plugin release determines the requirement for both the Paseo daemo
 
 | Plugin release | Paseo requirement  |
 | -------------- | ------------------ |
-| v0.7.0–v0.7.1  | `>=0.23.3`         |
+| v0.7.0–v0.8.0  | `>=0.23.3`         |
 | v0.1.7–v0.6.0  | `>=0.15.0`         |
 | v0.1.6         | `>=0.15.0 <0.17.0` |
 | v0.1.0–v0.1.5  | `>=0.15.4 <0.16.0` |
 
-CI tests v0.7.1 against stock Paseo 0.23.3. Its manifest also accepts newer Paseo releases.
+CI tests v0.8.0 against stock Paseo 0.23.3. Its manifest also accepts newer Paseo releases.
 
 - An enabled, available coding-agent provider with Paseo tool delivery enabled. Both MCP and native delivery are exercised by automated compatibility tests.
 - Existing registered projects on one host. Worktree isolation requires all selected projects to be Git repositories.
@@ -45,10 +45,10 @@ Connected desktop, web and mobile clients receive the client contribution from t
 
 ### Alternative: install from Git
 
-Install v0.7.1 directly from Git:
+Install v0.8.0 directly from Git:
 
 ```sh
-paseo plugin install git:ChrisLauinger77/paseo-multi-project --ref v0.7.1
+paseo plugin install git:ChrisLauinger77/paseo-multi-project --ref v0.8.0
 ```
 
 The initial `--ref` selects the installed tag; it does not permanently pin all future update checks. Review the proposed revision before applying an update. Use Paseo's plugin update controls rather than replacing managed files.
@@ -95,7 +95,7 @@ If dispatch was interrupted, ask the coordinator to continue. It checks which wo
 
 For files added in the coordinator chat, the coordinator passes accessible host paths to the relevant workers. If an inline image has no accessible path, it describes the image to the workers and tells you they received only a description. The attachment lookup tool lists the files added when the task was started.
 
-Older tasks keep their original coordinator instructions. Start a new task to get the follow-up workflow if its coordinator was created before this feature.
+The follow-up workflow applies to tasks started with v0.8.0 or later. Older tasks keep their original coordinator instructions.
 
 ### Archive a task
 

@@ -1,5 +1,13 @@
 # Validation
 
+## Release v0.8.0 preflight — 2027-01-02
+
+On Linux x64 with CI-pinned Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, type checking, lint, and the format check passed. All 61 unit tests, 52 compatibility tests, and 15 browser tests passed with stock Paseo 0.23.3 and Chrome Headless Shell 161.0.8219.4. The integration suites ran sequentially against isolated daemons with test providers.
+
+The prompt tests cover Local and Worktree follow-ups, including the rule against Local fallback for an explicitly requested fresh worktree. The daemon tests cover sending a follow-up to an idle worker over MCP and native tools, recovering both reports when a running worker produces one completion notification, restoring the subscription for an archived worker, and replaying older launch prompts. The opt-in real-provider smoke and native-device testing were outside this run.
+
+The package dry run contained 38 files, including the manifest, both runtime entries, all imported local modules, the listing overview, and both declared assets. The stock daemon loaded the packed source without development dependencies. The declared screenshot matches the current task form and uses sample data. The production-only audit found zero vulnerabilities. The clean install reported 18 findings in the development dependency tree. The Paseo minimum remains `>=0.23.3`.
+
 ## Release v0.7.1 preflight — 2027-01-01
 
 On Linux x64 with Node 22.24.0 and npm 10.9.9, a clean `npm ci`, formatting, typecheck, lint, and the format check passed. All 59 unit tests, 47 compatibility tests, and 15 browser tests passed on stock Paseo 0.23.3. The integration suites used isolated daemons with only test providers enabled. The opt-in real-provider smoke and native-device testing were outside this run.

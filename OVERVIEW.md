@@ -4,7 +4,7 @@ Give one task to several existing Paseo projects. A coordinator prepares Local o
 
 Open the plugin from the sidebar or Command Center. The task picker and Agent defaults project picker list projects alphabetically by their displayed name. Search for projects, choose Local or Worktree and a provider/model, then expand Agent options for provider-specific settings. Worktree isolation is available only for Git projects. The coordinator names each worker workspace and branch after the task. Each new worktree gets a fresh branch based on the repository's default branch or the project's checked-out local branch, depending on **Worktree base**. Worktrees start from committed changes.
 
-Send follow-ups in the coordinator chat. The coordinator answers questions from existing results and delegates additional work to the relevant workers in their existing conversations, workspaces, and branches. It queues follow-ups for busy workers and reports the affected projects together. Ask explicitly if you want a fresh worktree for a Git project. For files added in the chat, the coordinator shares accessible paths with workers and tells you when it can provide only a description of an inline image.
+For tasks started with v0.8.0 or later, send follow-ups in the coordinator chat. The coordinator answers questions from existing results and delegates additional work to the relevant workers in their existing conversations, workspaces, and branches. It queues follow-ups for busy workers and reports the affected projects together. Ask explicitly if you want a fresh worktree for a Git project. For files added in the chat, the coordinator shares accessible paths with workers and tells you when it can provide only a description of an inline image.
 
 Attach files or images on desktop/web or import a file from the daemon host to share context with the coordinator and all project workers. Recent tasks links to coordinators and workers and offers Archive, with a choice to archive workers or keep them as independent agents. Archiving preserves project files and worktrees. Optional cleanup of empty Local and No project workspaces is off by default and preserves workspaces still in use. Change its default in the settings, or decide for each task in the Archive dialog.
 
@@ -12,7 +12,7 @@ The plugin needs registered projects and an available provider with Paseo tools 
 
 | Plugin release | Paseo requirement  |
 | -------------- | ------------------ |
-| v0.7.0–v0.7.1  | `>=0.23.3`         |
+| v0.7.0–v0.8.0  | `>=0.23.3`         |
 | v0.1.7–v0.6.0  | `>=0.15.0`         |
 | v0.1.6         | `>=0.15.0 <0.17.0` |
 | v0.1.0–v0.1.5  | `>=0.15.4 <0.16.0` |
