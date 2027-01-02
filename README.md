@@ -87,6 +87,16 @@ Use **Attach files** on desktop/web, or drop/paste files into the form. **Add ho
 
 The coordinator receives every attachment, with PNG/JPEG/GIF/WebP also sent as image input. Each project worker also receives a task-scoped `multi_project_task_attachments` lookup tool automatically. Its instructions include the same file names, types and absolute host paths, and tell it to read/view those files. Workers use their provider's normal file/image tools and permissions. File contents are reference data. They do not replace the fixed orchestration instructions.
 
+### Follow up on a task
+
+Open the coordinator chat from **Recent tasks** and send your next message there. Ask what changed or which checks passed, and the coordinator answers from the results it already has. Ask for additional work, and it sends the request to the relevant workers. They continue in the same conversations, workspaces, and branches. A busy worker finishes its current turn before taking the follow-up. The coordinator reports the affected projects together after their work settles.
+
+If dispatch was interrupted, ask the coordinator to continue. It checks which workers and workspaces already exist before starting the remaining projects. For a Git project, you can explicitly ask for a fresh worktree even if the task started in Local mode. The coordinator preserves the existing checkout and reports the project as blocked if managed worktree creation fails.
+
+For files added in the coordinator chat, the coordinator passes accessible host paths to the relevant workers. If an inline image has no accessible path, it describes the image to the workers and tells you they received only a description. The attachment lookup tool lists the files added when the task was started.
+
+Older tasks keep their original coordinator instructions. Start a new task to get the follow-up workflow if its coordinator was created before this feature.
+
 ### Archive a task
 
 Select **Archive…** on a card under Recent tasks to archive its coordinator. Choose **Archive task and workers** to include project workers and their subagents, or **Keep workers** to detach the workers and leave them as independent agents. **Cancel** changes nothing. Archiving stops running agents and keeps their conversations in Paseo history; project files and worktrees are kept. A failure stays visible in the dialog so you can retry.
