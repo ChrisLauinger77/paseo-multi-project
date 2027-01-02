@@ -24,6 +24,7 @@ import { archiveTask } from "../server/archive";
 import { launchTask } from "../server/tasks";
 import { createTaskForm } from "../client/form";
 import { sortProjects } from "../shared/projects";
+import { buildOrchestrationPrompt } from "../shared/prompt";
 import { archiveEmptyWorkspaces } from "../server/workspace-cleanup";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 
@@ -388,12 +389,59 @@ test.each([false, true])(
         const agent = await f.paseo.agents.ref(id).refresh();
         expect(agent!.agent.labels["paseo.parent-agent-id"]).toBe(coordinator.agentId);
       }
+      const coordinatorHandle = f.paseo.agents.ref(coordinator.agentId);
+      await coordinatorHandle.waitForFinish(10000);
+      const workerId = children[1]!;
+      const worker = f.paseo.agents.ref(workerId);
+      const before = (await worker.refresh())!.agent;
+      const branch = () =>
+        execFileSync("git", ["-C", before.cwd, "branch", "--show-current"], {
+          encoding: "utf8",
+        }).trim();
+      const initialBranch = branch();
+      const previousNotifications = f.notifications.length;
+      const followedUp = deferred();
+      const unsubscribe = f.daemon.daemon.agentManager.subscribe(
+        (event) => {
+          if (
+            event.type === "agent_state" &&
+            event.agent.id === coordinator.agentId &&
+            event.agent.lifecycle === "idle" &&
+            f.notifications.length > previousNotifications
+          )
+            followedUp.resolve();
+        },
+        { replayState: false },
+      );
+      try {
+        const prompt = "Follow up by checking the parser tests";
+        const sent = await tools.invoke("send_agent_prompt", {
+          agentId: workerId,
+          prompt,
+          activeTurnBehavior: "queue",
+        });
+        expect(sent.structuredContent).toMatchObject({ success: true, subscribed: true });
+        await deadline(followedUp.promise, "follow-up completion notification");
+        expect(f.prompts.some((input) => JSON.stringify(input).includes(prompt))).toBe(true);
+        const updates = f.notifications.slice(previousNotifications);
+        expect(updates).toHaveLength(1);
+        expect(updates[0]).toContain(`source-agent-id="${workerId}"`);
+        expect((await worker.refresh())!.agent).toMatchObject({
+          id: workerId,
+          workspaceId: before.workspaceId,
+          cwd: before.cwd,
+        });
+        expect(branch()).toBe(initialBranch);
+      } finally {
+        unsubscribe();
+      }
       const list = tasksRpc.output.parse(await f.rpc(tasksRpc.name, {}));
       expect(list.tasks.filter((t) => t.id === coordinator.agentId)).toEqual([
         expect.objectContaining({
           workers: expect.arrayContaining(children.map((id) => expect.objectContaining({ id }))),
         }),
       ]);
+      expect(list.tasks.find((t) => t.id === coordinator.agentId)?.workers).toHaveLength(2);
       const all = await f.paseo.agents.list();
       expect(all.entries.filter((e) => e.agent.labels[TASK_LABEL] === "true")).toHaveLength(1);
     } finally {
@@ -577,7 +625,7 @@ test("starts worktrees from the current local branch, including unpushed commits
   }
 }, 60000);
 
-test("names worker worktrees and starts follow-ups and repeated tasks from the default base", async () => {
+test("names worker worktrees and starts setup retries and repeated tasks from the default base", async () => {
   const f = await fixture(true);
   try {
     const task = "Fix login redirects";
@@ -599,7 +647,7 @@ test("names worker worktrees and starts follow-ups and repeated tasks from the d
     expect(prompt).toContain("For every additional create_workspace call for the same target");
     expect(prompt).toContain("-2 for the second call, -3 for the third");
     expect(prompt).toContain("including calls that returned an error");
-    expect(prompt).toContain("keep counting across follow-up requests");
+    expect(prompt).toContain("across turns when retrying failed initial setup");
     expect(prompt).toContain("Paseo gives an existing branch precedence over the selected base");
     expect(await f.launch(input)).toEqual(first);
     const second = await f.launch({ ...input, id: "5b0c1f1e-6a53-4d0b-9a49-0f6f6c2f7d11" });
@@ -696,6 +744,77 @@ test("resumes a Worktree launch created before worker workspace naming", async (
     await f.close();
   }
 }, 60000);
+
+test.each(["local", "worktree", NO_PROJECT] as const)(
+  "replays a %s launch created before follow-up instructions",
+  async (placement) => {
+    const f = await fixture();
+    try {
+      const input = launchSchema.parse({
+        ...f.request,
+        isolation: placement === "worktree" ? "worktree" : "local",
+        coordinatorProject: placement === NO_PROJECT ? NO_PROJECT : undefined,
+      });
+      const prompt = buildOrchestrationPrompt({
+        ...input,
+        agent: input.config,
+        attachments: [],
+        runId: input.id,
+        legacyDispatch: true,
+      });
+      const agent = {
+        config: { ...input.config, provider: "codex/gpt-5.4-mini" },
+        title: input.task,
+        labels: {
+          [TASK_LABEL]: "true",
+          [PLUGIN_LABEL]: "true",
+          [INPUT_LABEL]: JSON.stringify(input),
+        },
+      };
+      const workspaceOptions = {
+        title: input.task,
+        idempotencyKey: `multi-project:${input.id}:context`,
+      };
+      const target = input.projects[0]!;
+      const workspace =
+        placement === NO_PROJECT
+          ? await f.paseo.workspaces.create({
+              ...workspaceOptions,
+              source: { kind: "managed_directory" },
+              agent: { ...agent, cwd: "", agentId: input.id },
+            })
+          : await f.paseo.workspaces.create({
+              ...workspaceOptions,
+              source: {
+                kind: "directory",
+                path: target.projectRootPath,
+                projectId: target.projectId,
+              },
+            });
+      const coordinator =
+        placement === NO_PROJECT
+          ? f.paseo.agents.ref(input.id)
+          : await workspace.agents.create({
+              ...agent,
+              idempotencyKey: `multi-project:${input.id}:coordinator`,
+              prompt,
+              attachments: [],
+              images: [],
+            });
+      if (placement === NO_PROJECT)
+        await coordinator.send(prompt, { messageId: input.id, attachments: [], images: [] });
+      await deadline(f.firstPrompt.promise, "original coordinator prompt");
+      expect(await f.launch(input)).toEqual({ agentId: coordinator.id, workspaceId: workspace.id });
+      expect(f.prompts).toHaveLength(1);
+      expect((await f.paseo.agents.list()).entries.map(({ agent }) => agent.id)).toEqual([
+        coordinator.id,
+      ]);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+);
 
 test("checks provider options in the coordinator project instead of the first target", async () => {
   const f = await fixture(false, undefined, { projectOptions: true });

@@ -73,7 +73,7 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   const attachments = files.map(({ bytes: _bytes, ...file }) => file);
   const title = deriveTitle(input.task);
   const workspaceKey = `multi-project:${input.id}:context`;
-  const coordinatorOptions = (runId?: string) => ({
+  const coordinatorOptions = (runId?: string, legacyDispatch = false) => ({
     config: agentConfig,
     title,
     attachments: attachments.map((file) => ({ type: "uploaded_file" as const, ...file })),
@@ -93,6 +93,7 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
       agent: input.config,
       attachments,
       runId,
+      legacyDispatch,
     }),
   });
   if (!home) {
@@ -128,7 +129,11 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
     const coordinator = paseo.agents.ref(input.id);
     try {
       // Reuse the same receipt: Paseo may have dispatched the prompt before a send failed.
-      await coordinator.send(prompt, { messageId: input.id, attachments, images });
+      const options = { messageId: input.id, attachments, images };
+      await coordinator.send(prompt, options).catch((error: unknown) => {
+        if (!isAgentRequestKeyConflict(error)) throw error;
+        return coordinator.send(coordinatorOptions(input.id, true).prompt, options);
+      });
     } catch (error) {
       const current = (await coordinator.refresh().catch(() => null))?.agent;
       // The send API exposes this daemon receipt code as the entire error message.
@@ -157,20 +162,25 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
   });
   let creation: CreationSnapshot | undefined;
   try {
-    const createCoordinator = (runId?: string) =>
+    const createCoordinator = (runId?: string, legacyDispatch = false) =>
       workspace.agents.create({
-        ...coordinatorOptions(runId),
+        ...coordinatorOptions(runId, legacyDispatch),
         idempotencyKey: `multi-project:${input.id}:coordinator`,
         onEvent: (snapshot) => {
           creation = snapshot;
         },
       });
     const coordinator = await createCoordinator(input.id).catch((error: unknown) => {
-      // Replaying a pre-naming Worktree launch requires its original prompt and key.
-      if (input.isolation !== "worktree" || !String(error).includes("agent_request_key_conflict"))
-        throw error;
+      // Replaying a launch from before the follow-up instructions requires its original prompt.
+      if (!isAgentRequestKeyConflict(error)) throw error;
       creation = undefined;
-      return createCoordinator();
+      return createCoordinator(input.id, true).catch((legacyError: unknown) => {
+        // Older Worktree launches also predate workspace naming.
+        if (input.isolation !== "worktree" || !isAgentRequestKeyConflict(legacyError))
+          throw legacyError;
+        creation = undefined;
+        return createCoordinator(undefined, true);
+      });
     });
     return { agentId: coordinator.id, workspaceId: workspace.id };
   } catch (error) {
@@ -180,6 +190,10 @@ export async function launchTask(raw: TaskLaunch, paseo: PaseoApi, store = new A
     });
     return launchFailure(error, workspace.id, cleanupErrors);
   }
+}
+
+function isAgentRequestKeyConflict(error: unknown) {
+  return String(error).includes("agent_request_key_conflict");
 }
 
 function isDefiniteAgentFailure(creation: CreationSnapshot | undefined) {
