@@ -333,7 +333,8 @@ test.each([false, true])(
         settings: { modeId: "bypassPermissions" },
       });
       expect(promptText).toContain("default completion notifications for attached children");
-      expect(promptText).not.toMatch(/\b(?:notifyOnFinish|subscribe)\b/);
+      const [initialDispatch] = promptText.split("\n\nFollow-up requests in this coordinator chat");
+      expect(initialDispatch).not.toMatch(/\b(?:notifyOnFinish|subscribe)\b/);
       const children = [];
       for (const [index, project] of f.request.projects.entries()) {
         const workspace = await tools.invoke("create_workspace", {
@@ -399,20 +400,7 @@ test.each([false, true])(
           encoding: "utf8",
         }).trim();
       const initialBranch = branch();
-      const previousNotifications = f.notifications.length;
-      const followedUp = deferred();
-      const unsubscribe = f.daemon.daemon.agentManager.subscribe(
-        (event) => {
-          if (
-            event.type === "agent_state" &&
-            event.agent.id === coordinator.agentId &&
-            event.agent.lifecycle === "idle" &&
-            f.notifications.length > previousNotifications
-          )
-            followedUp.resolve();
-        },
-        { replayState: false },
-      );
+      const { received, unsubscribe } = observeNextNotification(f, coordinator.agentId);
       try {
         const prompt = "Follow up by checking the parser tests";
         const sent = await tools.invoke("send_agent_prompt", {
@@ -421,9 +409,8 @@ test.each([false, true])(
           activeTurnBehavior: "queue",
         });
         expect(sent.structuredContent).toMatchObject({ success: true, subscribed: true });
-        await deadline(followedUp.promise, "follow-up completion notification");
+        const updates = await deadline(received, "follow-up completion notification");
         expect(f.prompts.some((input) => JSON.stringify(input).includes(prompt))).toBe(true);
-        const updates = f.notifications.slice(previousNotifications);
         expect(updates).toHaveLength(1);
         expect(updates[0]).toContain(`source-agent-id="${workerId}"`);
         expect((await worker.refresh())!.agent).toMatchObject({
@@ -444,6 +431,103 @@ test.each([false, true])(
       expect(list.tasks.find((t) => t.id === coordinator.agentId)?.workers).toHaveLength(2);
       const all = await f.paseo.agents.list();
       expect(all.entries.filter((e) => e.agent.labels[TASK_LABEL] === "true")).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+);
+
+function observeNextNotification(f: Awaited<ReturnType<typeof fixture>>, coordinatorId: string) {
+  const previousCount = f.notifications.length;
+  const delivered = deferred<string[]>();
+  const unsubscribe = f.daemon.daemon.agentManager.subscribe(
+    (event) => {
+      if (
+        event.type === "agent_state" &&
+        event.agent.id === coordinatorId &&
+        event.agent.lifecycle === "idle" &&
+        f.notifications.length > previousCount
+      )
+        delivered.resolve(f.notifications.slice(previousCount));
+    },
+    { replayState: false },
+  );
+  return { received: delivered.promise, unsubscribe };
+}
+
+test.each(["running", "archived"] as const)(
+  "completes a follow-up to a %s worker",
+  async (state) => {
+    const f = await fixture(true);
+    try {
+      const coordinator = await f.launch();
+      const tools = await f.tools(coordinator.agentId);
+      f.coordinator.resolve();
+      f.releaseSteer.resolve();
+      await f.paseo.agents.ref(coordinator.agentId).waitForFinish(10000);
+      const created = await tools.invoke("create_agent", {
+        workspaceId: coordinator.workspaceId,
+        provider: "codex/gpt-5.4-mini",
+        title: "Parser investigation",
+        initialPrompt: `${state === "running" ? "WORKER\n" : ""}Respond with exactly: INITIAL_RESULT`,
+      });
+      expect(created.isError).not.toBe(true);
+      const { agentId } = created.structuredContent as { agentId: string };
+      const worker = f.paseo.agents.ref(agentId);
+      if (state === "archived") {
+        await deadline(f.firstSteer.promise, "initial completion notification");
+        await f.paseo.agents.ref(coordinator.agentId).waitForFinish(10000);
+        await worker.archive();
+        expect((await worker.refresh())?.agent.archivedAt).toEqual(expect.any(String));
+      } else {
+        await f.daemon.daemon.agentManager.waitForAgentRunStart(agentId);
+      }
+
+      const { received, unsubscribe } = observeNextNotification(f, coordinator.agentId);
+      try {
+        const sent = await tools.invoke("send_agent_prompt", {
+          agentId,
+          prompt: `${state === "archived" ? "WORKER\n" : ""}Respond with exactly: FOLLOW_UP_RESULT`,
+          ...(state === "running" ? { activeTurnBehavior: "queue" } : {}),
+        });
+        expect(sent.structuredContent).toMatchObject({
+          success: true,
+          subscribed: state === "running",
+        });
+        if (state === "archived") {
+          expect((await worker.refresh())?.agent.archivedAt).toBeNull();
+          const subscription = await tools.invoke("subscribe_agent", { agentId });
+          expect(subscription.structuredContent).toMatchObject({
+            subscription: { agentId },
+            targetStatus: "running",
+          });
+        } else {
+          expect(sent.structuredContent).toMatchObject({
+            status: "running",
+            deliveryStatus: "queued",
+          });
+        }
+        f.workers.resolve();
+
+        const updates = await deadline(received, "follow-up completion");
+        expect(updates).toHaveLength(1);
+        expect(updates[0]).toContain(`source-agent-id="${agentId}"`);
+        expect(updates[0]).toContain("FOLLOW_UP_RESULT");
+        expect(updates[0]).not.toContain("INITIAL_RESULT");
+        const status = await tools.invoke("get_agent_status", { agentId });
+        expect(status.structuredContent).toMatchObject({
+          status: "idle",
+          snapshot: { id: agentId, workspaceId: coordinator.workspaceId },
+        });
+        const history = await tools.invoke("get_agent_activity", { agentId });
+        expect(history.structuredContent).toMatchObject({ agentId });
+        const { content } = history.structuredContent as { content: string };
+        expect(content).toMatch(/^INITIAL_RESULT$/m);
+        expect(content).toMatch(/^FOLLOW_UP_RESULT$/m);
+      } finally {
+        unsubscribe();
+      }
     } finally {
       await f.close();
     }
@@ -647,7 +731,7 @@ test("names worker worktrees and starts setup retries and repeated tasks from th
     expect(prompt).toContain("For every additional create_workspace call for the same target");
     expect(prompt).toContain("-2 for the second call, -3 for the third");
     expect(prompt).toContain("including calls that returned an error");
-    expect(prompt).toContain("across turns when retrying failed initial setup");
+    expect(prompt).toContain("keep counting across follow-up requests");
     expect(prompt).toContain("Paseo gives an existing branch precedence over the selected base");
     expect(await f.launch(input)).toEqual(first);
     const second = await f.launch({ ...input, id: "5b0c1f1e-6a53-4d0b-9a49-0f6f6c2f7d11" });

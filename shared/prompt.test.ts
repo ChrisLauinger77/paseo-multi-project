@@ -23,7 +23,7 @@ test.each(["local", "worktree"] as const)(
       "\n\nUser task (verbatim, from here to the end of this message):\n\n",
     );
     expect(userTask).toBe(task);
-    expect(instructions).toContain("Steps 1–3 are for initial dispatch");
+    expect(instructions).toContain("Steps 1–3 describe initial dispatch");
     expect(instructions).toContain(
       "record each project ID with its worker agent ID, workspace ID, and branch",
     );
@@ -36,12 +36,28 @@ test.each(["local", "worktree"] as const)(
     expect(followUp).toContain(
       "build on its prior context, stay in its existing workspace and branch",
     );
+    expect(followUp).toContain('Set activeTurnBehavior to "queue"');
     expect(followUp).toContain(
-      "Do not call create_agent or create_workspace for an existing worker",
+      "For a worker you have verified is archived, omit activeTurnBehavior",
     );
-    expect(followUp).toContain("or create a duplicate worktree");
-    expect(followUp).toContain("yield and rely on the same completion notifications");
-    expect(followUp).toContain("completion of an earlier turn does not complete the follow-up");
+    expect(followUp).toContain("Avoid duplicate workers and worktrees");
+    expect(followUp).toContain("dispatch it if confirmed never dispatched");
+    expect(followUp).toContain("replace its worker if confirmed gone");
+    expect(followUp).toContain("Reuse the project's workspace if it still exists");
+    expect(followUp).toContain("If the user expressly requests a fresh worktree");
+    expect(followUp).toContain("If dispatch, creation, or deletion is uncertain");
+    expect(followUp).toContain("Check the subscribed field returned by send_agent_prompt");
+    expect(followUp).toContain("call subscribe_agent with the same agentId before yielding");
+    expect(followUp).toContain("If the subscription reports an idle or closed worker");
+    expect(followUp).toContain("One completion notification can cover both");
+    expect(followUp).toContain("use get_agent_status and get_agent_activity");
+    expect(followUp).toContain("recover any earlier report");
+    expect(followUp).toContain("yield again without polling");
+    expect(followUp).toContain("new file's name, MIME type, and verified absolute host path");
+    expect(followUp).toContain(
+      "If an inline image has no accessible path, describe what you can see",
+    );
+    expect(followUp).toContain("tell the user that the worker received a description");
     expect(followUp).toContain("return one consolidated result for the affected projects");
     expect(followUp).toContain("changes, validation, failures, and pending user actions");
   },
