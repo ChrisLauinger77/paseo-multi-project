@@ -45,6 +45,11 @@ test.each(["local", "worktree"] as const)(
     expect(followUp).toContain("replace its worker if confirmed gone");
     expect(followUp).toContain("Reuse the project's workspace if it still exists");
     expect(followUp).toContain("If the user expressly requests a fresh worktree");
+    if (isolation === "local") {
+      expect(followUp).toContain(
+        "This overrides the Local setup rule. If creation fails, report the project as blocked. Never fall back to Local or create the worktree with shell commands.",
+      );
+    }
     expect(followUp).toContain("If dispatch, creation, or deletion is uncertain");
     expect(followUp).toContain("Check the subscribed field returned by send_agent_prompt");
     expect(followUp).toContain("call subscribe_agent with the same agentId before yielding");
